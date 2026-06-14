@@ -1,0 +1,163 @@
+PROJECT ARCHITECTURE & IMPLEMENTATION
+BLUEPRINT
+Autonomous Research-to-Code Orchestrator via Multi-Agent Systems
+Target Hackathon: Microsoft Build AI
+2026
+Deployment Stack: MAF v1.0 + Local
+Chroma DB
+Target LLM Tier: Azure OpenAI GPT-4o
+1. Executive Summary & Core Use Case
+Translating  bleeding-edge  artificial  intelligence  research  into  operational,  production-grade  source  code
+presents  a  significant  cognitive  gap  for  modern  software  engineers.  While  research  publications  detail
+structural  mathematical  formulations,  architectural  layers,  and  objective  functions,  they  routinely  omit
+foundational execution frameworks, hyperparameter initializations, and interface constraints. 
+This  project  engineers  an  end-to-end  Autonomous  Research-to-Code  Orchestrator utilizing  a
+deterministic, self-correcting multi-agent network. When given a complex scientific paper (PDF), the system
+ingests structural documentation, leverages established engineering patterns from an indexed repository,
+generates framework-compliant modular code, and compiles/validates the execution trace within a secure,
+isolated container runtime. 
+Strategic Hackathon Objective: Rather than attempting a generalized, fragile translator, this system
+defines a hyper-focused domain for its prototype scope: Automating the translation of State Space
+Models (SSMs) and Vision Transformers (ViTs) into optimized PyTorch source code modules.
+2. System Architecture & Component Specification
+The system rejects monolithic LLM calls in favor of a specialized multi-agent graph with distinct separation of
+cognitive  concerns.  By  retaining  a  strict  Handoff  Pattern over  standard,  chaotic  chat  topologies,  data
+transitions remain completely deterministic. 
+Microsoft Build AI Hackathon 2026 • Confidential Blueprint
+Page 1 of 5
+Layer Component
+Framework / Technology Selected
+Architectural Rationale
+Orchestration Layer
+Microsoft Agent Framework (MAF) 1.0
+Leverages Microsoft's premier production-
+tier library natively handling state
+transitions, long-running context
+compression, and clean session handoffs.
+Intelligence Backbone
+Azure OpenAI (GPT-4o API)
+Provides native multi-modal rendering to
+interpret mathematical layouts, embedded
+tables, and visual layer architecture
+diagrams in PDFs.
+Context & Control
+Layer
+Chroma Vector DB (Persistent Disk Mode)
+Eliminates cloud network dependencies,
+pricing caps, and cold-start failures.
+Operates sub-millisecond local RAG
+filtering via native path storage.
+Execution Sandbox
+MAF CodeAct + Hyperlight Micro-VM
+Executes code blocks natively inside an
+isolated, local CNCF-backed hypervisor
+environment to intercept stack traces for
+autonomous correction.
+3. Granular Agent Topology
+The system divides execution across four distinct multi-agent nodes, orchestrated via deterministic state flow
+transitions: 
+3.1. Node 1: The Research Analyst Agent
+Role Boundary: Extracts dense technical layout parameters, LaTeX inline mathematical descriptions
+(e.g., h_t = A h_{t-1} + B x_t), and structural hyperparameters from the document body.
+Context Strategy: Receives raw vision-parsed token fragments and isolated layer blocks from the paper
+layout.
+3.2. Node 2: The Software Architect Agent
+Role Boundary: Receives structural specifications from Node 1. Queries the local Chroma DB instance
+for framework design guidelines (e.g., torch.nn.Module design paradigms).
+Output Contract: Emits an explicit JSON execution blueprint mapping out files, constructor definitions,
+forward-pass structures, and structural constraints.
+3.3. Node 3: The Code Engineer Agent
+Role Boundary: Ingests the Architect's structural JSON blueprint. Generates fully functional, clean,
+documented PyTorch blocks.
+• 
+• 
+• 
+• 
+• 
+Microsoft Build AI Hackathon 2026 • Confidential Blueprint
+Page 2 of 5
+State Rule: Completely specialized in clean syntactical styling and missing hyperparameter deduction
+based on standard industry defaults.
+3.4. Node 4: The Validation & QA Critic Agent
+Role Boundary: Ingests generated blocks and transfers control block variables into the local Hyperlight
+CodeAct sandbox runtime.
+Closed Loop Mechanism: Invokes execution tests. If a runtime crash or semantic exception is logged, it
+halts final delivery, extracts the exception stack trace, and redirects the context back to Node 3 for
+recursive code adaptation.
+4. Phased Implementation Roadmap for Claude Integration
+Instruct your local instance of Claude to build the prototype progressively following these linear phases to
+prevent context drift: 
+Phase 1: Local Knowledge Vector Store Initialization
+Configure  the  local  Chroma  instance  to  manage  persistent  directories.  Code  blocks  must  parse
+documentation for target frameworks into clean vector schemas: 
+import chromadb
+def initialize_knowledge_base():
+    # Establishes an edge-native vector database mapping on disk
+    client = chromadb.PersistentClient(path="./orchestrator_knowledge_db")
+    collection = client.get_or_create_collection(name="engineering_reference")
+    # Populate framework baseline constraints for PyTorch / JAX execution
+    collection.add(
+        documents=[
+            "Always inherit from torch.nn.Module. Initialize super().__init__() in the 
+constructor.",
+            "Ensure tensor device allocations explicitly capture structural configurations via 
+parameter mapping."
+        ],
+        metadatas=[{"framework": "pytorch", "type": "standard_module"}, {"framework": "pytorch", 
+"type": "device_allocation"}],
+        ids=["py_std_001", "py_dev_002"]
+    )
+    return collection
+Phase 2: Microsoft Agent Framework (MAF) Orchestration
+Establish the core agentic lifecycle and state container configuration leveraging standard MAF handoff logic: 
+• 
+• 
+• 
+Microsoft Build AI Hackathon 2026 • Confidential Blueprint
+Page 3 of 5
+# Semantic Skeleton for Claude Module Structure
+from microsoft_agent_framework import Agent, AgentSession, SystemMessage
+def build_orchestration_graph():
+    analyst = Agent(
+        name="ResearchAnalyst",
+        instructions="Extract math layers, matrix dimensions, and hyperparameters from the 
+layout data."
+    )
+    engineer = Agent(
+        name="CodeEngineer",
+        instructions="Convert technical specifications and structural blueprints into standard 
+PyTorch scripts."
+    )
+    # Handoff configurations are managed deterministically inside the session state
+    return analyst, engineer
+Phase 3: Hyperlight Sandbox Validation Closure
+Integrate the validation engine. Capture runtime errors out of the local Micro-VM sandbox runtime and pass
+them natively through the feedback loop: 
+def execution_validation_loop(agent_session, code_snippet):
+    # Initialize the localized Hyperlight micro-VM shell script
+    sandbox = agent_session.get_extension("hyperlight_codeact")
+    execution_result = sandbox.execute_python(code_snippet)
+    if execution_result.exit_code != 0:
+        # Extract exception trace and invoke the Code Engineer for self-repair
+        feedback_prompt = f"Compilation Failed.
+Error Trace:
+{execution_result.stderr}"
+        return False, feedback_prompt
+    return True, execution_result.stdout
+Microsoft Build AI Hackathon 2026 • Confidential Blueprint
+Page 4 of 5
+5. Pitch Strategy & Enterprise Differentiation
+When presenting to Microsoft recruitment technical leads, highlight these advanced structural patterns to
+isolate your competence over standard hackathon templates: 
+Edge Hybrid RAG Strategy: Explain how utilizing localized Chroma structures optimizes computational
+budgets, removes network jitter, and establishes near-zero execution times for foundational context
+extraction.
+Deterministic Stateful Graph Handoffs: Emphasize that your system bypasses chaotic multi-agent
+conversations by leveraging strict linear control state handoffs via MAF 1.0.
+Zero-Trust Local Sandboxing: Prove code correctness safely using Microsoft's open-source CNCF-
+backed Hyperlight infrastructure to test and heal logic locally prior to deployment pipelines.
+1. 
+2. 
+3. 
+Microsoft Build AI Hackathon 2026 • Confidential Blueprint
+Page 5 of 5

@@ -1,0 +1,60 @@
+{
+  "patterns": [
+    {
+      "id": "pytorch_module_001",
+      "category": "module_structure",
+      "framework": "pytorch",
+      "content": "Always inherit from torch.nn.Module. Call super().__init__() as the first line of your __init__ method. Register all learnable parameters as nn.Parameter or via submodules (nn.Linear, nn.Conv2d, nn.LayerNorm, etc.) to ensure they are tracked by .parameters() and moved with .to(device).",
+      "tags": ["nn.Module", "constructor", "best-practice"]
+    },
+    {
+      "id": "pytorch_forward_002",
+      "category": "forward_pass",
+      "framework": "pytorch",
+      "content": "The forward() method defines the computation graph. Never call forward() directly — use the module as a callable (e.g., output = model(input)). This ensures that PyTorch's hooks are properly registered and executed.",
+      "tags": ["forward", "callable", "hooks"]
+    },
+    {
+      "id": "pytorch_device_003",
+      "category": "device_management",
+      "framework": "pytorch",
+      "content": "Write device-agnostic code. Instead of hardcoding 'cuda' or 'cpu', detect the device from the input tensors (e.g., device = x.device) or from the module parameters (e.g., device = next(self.parameters()).device). Use this device when creating new tensors (e.g., torch.zeros(..., device=device)).",
+      "tags": ["device", "cuda", "cpu", "gpu"]
+    },
+    {
+      "id": "pytorch_init_004",
+      "category": "weight_initialization",
+      "framework": "pytorch",
+      "content": "Initialize weights using torch.nn.init functions. Common choices: nn.init.xavier_uniform_ for linear layers with sigmoid/tanh activations, nn.init.kaiming_normal_ for ReLU networks, normal_ with small standard deviation for embedding matrices. Define a custom _init_weights method and apply it using self.apply(_init_weights) at the end of __init__.",
+      "tags": ["initialization", "xavier", "kaiming", "weights"]
+    },
+    {
+      "id": "pytorch_attention_005",
+      "category": "attention_mechanism",
+      "framework": "pytorch",
+      "content": "Multi-Head Attention: Projects Q, K, V with linear layers, reshapes to (batch, heads, seq_len, head_dim), computes scaled dot product attention, reshapes back, and projects with an output linear layer. Scale the QK^T matrix by 1 / sqrt(head_dim). Use PyTorch 2.0+ torch.nn.functional.scaled_dot_product_attention if possible for optimized memory-efficient attention.",
+      "tags": ["attention", "multi-head", "transformer", "scaled-dot-product"]
+    },
+    {
+      "id": "pytorch_ssm_006",
+      "category": "state_space_model",
+      "framework": "pytorch",
+      "content": "State Space Models (SSMs/Mamba): Continuous-time state space model (A, B, C) discretized via zero-order hold (ZOH) using step size delta: A_bar = exp(delta * A), B_bar = (delta * A)^-1 * (exp(delta * A) - 1) * delta * B. A is typically structured (diagonal or HiPPO). Computes selective scan or associative scan over time sequence. A 1D convolution (typically width 4) is applied to the input before SSM projection to capture local context.",
+      "tags": ["ssm", "mamba", "selective-scan", "discretization"]
+    },
+    {
+      "id": "pytorch_vit_007",
+      "category": "vision_transformer",
+      "framework": "pytorch",
+      "content": "Vision Transformer (ViT) patch embedding: Convert images of shape (B, C, H, W) into patch sequences of shape (B, N, D) using a Conv2d layer: Conv2d(in_channels=C, out_channels=D, kernel_size=patch_size, stride=patch_size). Flatten the spatial dimensions (H_patch * W_patch = N) and transpose. Prepend a learnable class token parameter of shape (1, 1, D) expanded to batch size, and add a learnable positional embedding parameter of shape (1, N + 1, D).",
+      "tags": ["vit", "patch-embedding", "vision-transformer", "class-token"]
+    },
+    {
+      "id": "pytorch_norm_008",
+      "category": "normalization",
+      "framework": "pytorch",
+      "content": "Layer Normalization is standard in Transformers. In modern architectures (like LLaMA and Mamba), RMSNorm (Root Mean Square Normalization) is preferred for efficiency. RMSNorm normalizes by root mean square: x_normed = x / sqrt(mean(x^2) + eps) * weight. Pre-normalization (normalizing before the layer blocks) is preferred over post-normalization for training stability.",
+      "tags": ["normalization", "layernorm", "rmsnorm", "stability"]
+    }
+  ]
+}
