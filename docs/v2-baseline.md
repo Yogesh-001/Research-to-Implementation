@@ -8,15 +8,29 @@ Observed on 26 December 2026 using the developer's Windows Python 3.12 environme
 | Architect returned an empty class list on one invocation; retry returned classes (root cause not established) | Reject empty stage outputs; surface provider/dependency failure |
 | Comment-only generated code and `print(2 + 2 == 5)` were treated as successful by the critic | Structural checks cannot declare mathematical success |
 | Original runner used a local subprocess, not a security boundary | No automatic candidate execution; explicit trust required for legacy subprocess helper |
-| RMSNorm and pRMSNorm candidate passed its own tensor-shape assertions but a numerical pRMSNorm check failed | Preserve a deterministic independent regression fixture |
+| RMSNorm and pRMSNorm candidate passed its own tensor-shape assertions but differed from a floor-rounding comparator | Preserve both paper and implementation-convention references |
 
-## pRMSNorm defect
+## pRMSNorm comparator correction (27 December 2026)
 
-Paper: [Root Mean Square Layer Normalization (2019), arXiv v1](https://arxiv.org/abs/1910.07467v1).
+The original evaluation mistakenly assumed floor rounding was required by the
+paper. Section 5 of the [arXiv v1 paper](https://arxiv.org/html/1910.07467v1)
+explicitly specifies ceiling; the [authors' PyTorch implementation](https://github.com/bzhangGo/rmsnorm/blob/master/rmsnorm_torch.py)
+uses `int(d * p)` (floor for positive values). It also places epsilon outside
+the square root, unlike our shared-epsilon rounding comparator.
 
-The developer's independent test used a 19-dimensional vector, fraction 0.25, and a large fifth feature (100). The expected subset count was 4 (floor); the generated code used ceiling and selected 5. The reported maximum absolute output error was 97.76433563232422; the torch.allclose comparison was false. The test held the epsilon convention constant to isolate rounding rather than asserting complete reproduction of the paper. These are the results of one local regression case, not aggregate benchmark statistics.
+The original observed result is retained: for a 19-dimensional vector, fraction
+0.25 and fifth feature 100, V1 selected 5 versus the floor comparator's 4;
+maximum absolute difference was 97.76433563232422 and torch.allclose was false.
+The comparison held epsilon placement constant to isolate rounding. **It was
+not evidence of failure to conform to the paper.** No mathematical improvement
+over V1 is claimed on this case.
 
-`benchmarks/rmsnorm_regression.py` preserves a standard-library numerical reference and the input. The test suite reproduces the rounding defect independently with a synthetic ceil-based implementation; it does not re-run the original LLM candidate or demonstrate that V2 now generates mathematically correct pRMSNorm.
+The later V2 candidate selected 5 and matched the independent ceiling formula
+with explicit epsilon 1e-6, reporting maximum absolute error 0.0 on the same
+input. Its generated GRU failed a finite-output test with default epsilon zero
+and an all-zero initial hidden state; positive epsilon 1e-6 gave finite output.
+These are the developer's manual local observations, not aggregate benchmarks.
+See [targeted validation](v2-rmsnorm-validation.md) for scope and reproduction.
 
 ## Remaining work
 
