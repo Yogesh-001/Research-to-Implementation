@@ -1,0 +1,97 @@
+{
+  "date": "2026-12-27",
+  "source": "Developer-reported PowerShell output from local experiment; summarized, not independently authenticated",
+  "paper": {
+    "title": "Root Mean Square Layer Normalization",
+    "url": "https://arxiv.org/abs/1910.07467v1",
+    "pdf_sha256": "a38ab771022fc10525d2b6b23de40307b2bf463f5219da6a0ba1c41225f"
+  },
+  "environment": {
+    "platform": "Windows",
+    "torch_version": "2.16.0+cpu",
+    "model": "gemini-helium",
+    "execution": "manual_trusted_local_not_isolated"
+  },
+  "pipeline_unit_tests": {
+    "passed": 84,
+    "total": 84
+  },
+  "original": {
+    "candidate_sha256": "4358fc6f773a8686a6633979f4a67fd0d9c5dcdb7ac933afe247461e99dc3bda",
+    "profile": "extended",
+    "passed": 6,
+    "total": 9
+  },
+  "repaired": {
+    "candidate_sha256": "68466d775a3d43d4c0226a3448796eb232c6792bc0048501d51773a8081cf12a",
+    "profile": "extended",
+    "passed": 9,
+    "total": 9
+  },
+  "repair": {
+    "attempts": [
+      {
+        "name": "repair-01",
+        "outcome": "HTTP 503; no candidate"
+      },
+      {
+        "name": "repair-02",
+        "outcome": "bounded model patch; separately reviewed and retested"
+      }
+    ],
+    "change": "GRU and sequence encoder default epsilon changed from 0.0 to 1e-6 as an engineering stability choice; standalone paper-faithful normalization defaults preserved; generated GRU smoke checks strengthened."
+  },
+  "checks": [
+    {
+      "name": "prmsnorm_paper_reference",
+      "before": true,
+      "after": true
+    },
+    {
+      "name": "rmsnorm_scalar_reference",
+      "before": true,
+      "after": true
+    },
+    {
+      "name": "prmsnorm_full_fraction",
+      "before": true,
+      "after": true
+    },
+    {
+      "name": "normalization_input_gradients",
+      "before": true,
+      "after": true
+    },
+    {
+      "name": "normalization_zero_with_positive_epsilon",
+      "before": true,
+      "after": true
+    },
+    {
+      "name": "gru_default_epsilon_zero_hidden",
+      "before": false,
+      "after": true
+    },
+    {
+      "name": "gru_positive_epsilon_zero_hidden",
+      "before": true,
+      "after": true
+    },
+    {
+      "name": "encoder_default_epsilon_variable_lengths",
+      "before": false,
+      "after": true
+    },
+    {
+      "name": "gru_default_epsilon_gradients",
+      "before": false,
+      "after": true
+    }
+  ],
+  "changed_checks": {
+    "fixed": 3,
+    "regressed": 0,
+    "unchanged_passing": 6
+  },
+  "scope": "One generated RMSNorm implementation, nine targeted checks; not comprehensive correctness, model training reproducibility, or generalization across papers. Hashes identify local candidate bytes; exact candidate files and full raw reports remain local until separately packaged."
+}
