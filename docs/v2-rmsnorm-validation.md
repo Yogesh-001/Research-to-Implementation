@@ -34,6 +34,44 @@ The scalar references and full-fraction comparison reported zero error, and
 finite-difference input gradient checks passed. These are limited targeted
 checks, not proof of full reproduction.
 
+## Observed repair result
+
+A like-for-like run of the same extended benchmark produced **6/9 passing
+before and 9/9 passing after repair** (three previously failing checks fixed,
+zero observed regressions among the other six). The first repair request
+returned HTTP 503 and produced no candidate. A second explicit attempt produced
+a bounded patch with Gemini Helium.
+
+| Extended check | Original | Repaired |
+| --- | --- | --- |
+| Paper pRMSNorm reference (with and without explicit epsilon) | Pass, max error 0 | Pass, max error 0 |
+| RMSNorm scalar reference | Pass, max error 0 | Pass, max error 0 |
+| pRMSNorm full-fraction agreement | Pass, max error 0 | Pass, max error 0 |
+| Normalization finite-difference input gradients | Pass | Pass |
+| Zero inputs with positive epsilon | Pass | Pass |
+| GRU default zero hidden state | Fail: nonfinite | Pass: finite |
+| GRU explicit positive epsilon | Pass | Pass |
+| Default variable-length encoder | Fail: nonfinite | Pass: finite |
+| Default recurrent input/state/parameter gradients | Fail: nonfinite forward | Pass: finite gradients |
+
+The proposed patch changed the default epsilon of RMSNormGRUCell and
+OrderEmbeddingGRUEncoder from 0 to 1e-6, documented the engineering
+assumption (not a paper claim), and strengthened the generated GRU smoke
+checks. The standalone normalization formulas and exact-paper epsilon mode
+were preserved. The developer reviewed the patch, confirmed the repaired
+candidate SHA-256, and opted into local execution. The repaired candidate
+digest is `68466d775a3d43d4c0226a3448796eb232c6792bc0048501d51773a8081cf12a`.
+The full project unit suite also passed 84/84 before the experiment.
+
+See the [machine-readable result summary](evidence/rmsnorm-v2-repair.json).
+This summary is transcribed from the developer's local reports; it does not
+include the raw candidate bytes or independently authenticate their execution.
+Reproduction requires the exact saved local files or a fresh (potentially
+different) generation. This is one observed candidate-level improvement from
+66.7% to 100% benchmark pass rate, not an estimate of model accuracy or a
+guarantee of generalization. No isolated execution, training reproduction,
+or verification beyond the named checks is claimed.
+
 ## Reproduce and extend (reviewed code only)
 
 Install PyTorch separately. Keep the original candidate and report unchanged.
