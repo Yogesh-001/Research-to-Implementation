@@ -14,6 +14,7 @@ from pipeline.contracts import StageError, require_specs, require_blueprint
 MAX_TEXT_CHARS = 160_000
 SEGMENT_CHARS = 450
 MAX_SOURCES_PER_FACT = 3
+MAX_REVIEW_SOURCES = 12
 KINDS = {"math", "architecture", "implementation"}
 REVIEW_STAGE = "Specification Reviewer"
 
@@ -118,13 +119,22 @@ def quote_exists(source, pages):
             and normalize(quote) in normalize(pages[page - 1]))
 
 
-def _resolve_sources(item, index, stage, *, required):
+def _resolve_sources(item, index, stage, *, required, review=False):
     """Return an enriched item with canonical evidence; never trust model quotes."""
     ids = item.get("source_ids")
     if ids is None and not required:
         ids = []
-    if not isinstance(ids, list) or len(ids) > MAX_SOURCES_PER_FACT or (required and not ids):
-        raise StageError(stage, "expected one to three source IDs" if required else "invalid source ID list")
+    # Reviewer responses occasionally encode one ID, or comma-separated IDs,
+    # as a string. Normalize only these unambiguous forms; no fuzzy matching.
+    if review and isinstance(ids, str):
+        ids = [part.strip() for part in ids.split(",")] if ids.strip() else []
+    limit = MAX_REVIEW_SOURCES if review else MAX_SOURCES_PER_FACT
+    if not isinstance(ids, list):
+        raise StageError(stage, f"invalid source ID list (received {type(ids).__name__})")
+    if len(ids) > limit:
+        raise StageError(stage, f"invalid source ID list ({len(ids)} IDs; maximum {limit})")
+    if required and not ids:
+        raise StageError(stage, "at least one existing source ID required")
     if any(not isinstance(anchor, str) or anchor not in index for anchor in ids):
         raise StageError(stage, "unknown source ID")
     if len(set(ids)) != len(ids):
@@ -204,17 +214,23 @@ def validate_review(report, specs, pages, *, require_source_ids=False):
         if status not in ("supported", "contradicted", "insufficient_evidence") or not _text(check.get("reason")):
             raise StageError(REVIEW_STAGE, "invalid fact verdict or missing reason")
         if require_source_ids or "source_ids" in check:
-            _resolve_sources(check, index, REVIEW_STAGE, required=(status == "contradicted"))
+            try:
+                _resolve_sources(check, index, REVIEW_STAGE, required=(status == "contradicted"), review=True)
+            except StageError as exc:
+                raise StageError(REVIEW_STAGE, f"{fact_id}: {str(exc).split(': ', 1)[-1]}") from None
         elif status == "contradicted" and not quote_exists(check.get("source"), pages):
             raise StageError(REVIEW_STAGE, "contradiction lacks a matching source quote")
         seen.add(fact_id)
     if seen != expected:
         raise StageError(REVIEW_STAGE, "review omitted one or more facts")
-    for issue in issues:
+    for issue_number, issue in enumerate(issues, 1):
         if not isinstance(issue, dict) or not _text(issue.get("description")):
             raise StageError(REVIEW_STAGE, "invalid coverage issue")
         if require_source_ids or "source_ids" in issue:
-            _resolve_sources(issue, index, REVIEW_STAGE, required=False)
+            try:
+                _resolve_sources(issue, index, REVIEW_STAGE, required=False, review=True)
+            except StageError as exc:
+                raise StageError(REVIEW_STAGE, f"issue {issue_number}: {str(exc).split(': ', 1)[-1]}") from None
         elif issue.get("source") is not None and not quote_exists(issue["source"], pages):
             raise StageError(REVIEW_STAGE, "coverage issue has an invalid source quote")
     approved = not issues and all(check["status"] == "supported" for check in checks)

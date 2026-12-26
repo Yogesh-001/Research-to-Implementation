@@ -6,14 +6,14 @@ A research-paper-to-PyTorch candidate generation pipeline, originally created fo
 
 1. **PDF ingestion**: extract and index text from every PDF page using PyMuPDF. Text-only by default; optionally render up to three explicitly selected PDF pages. Documents above the 160,000-character labelled-text budget stop explicitly instead of being silently truncated.
 2. **Research analyst**: extract architectural specifications, equations, concrete implementation requirements, locally assigned source segment IDs, and explicitly labelled assumptions.
-3. **Specification reviewer**: resolve each selected source ID to the original PDF excerpt locally (without model-generated quotations), then use a separate model call to review the interpretation and missing requirements. One re-extraction is allowed after a rejected source contract or substantive review. If both attempts fail, no code is generated.
+3. **Specification reviewer**: resolve each selected source ID to the original PDF excerpt locally (without model-generated quotations), then use a separate model call to review the interpretation and missing requirements. One reviewer-format repair is allowed without repeating extraction. One re-extraction is allowed after a rejected source contract or substantive review. If the review gate is not accepted, no code is generated.
 4. **Software architect**: retrieve PyTorch reference patterns and map every source-grounded fact to implementation classes. The original reviewed facts are copied into the blueprint.
 5. **Code engineer**: produce a candidate PyTorch implementation from that blueprint and research contract.
 6. **Static critic**: check that the candidate contains required classes and compiles as Python, without running it.
 
 **Status:** `generated_unverified` means a candidate passed structural checks, not that it reproduces the paper. `model_review_accepted` is an LLM-based source review, using the configured model, not independent mathematical proof. Matching source quotes and a declared blueprint mapping do not guarantee semantic correctness. Generated source is never imported or executed by the V2 pipeline. Automatic code repair remains paused pending independent tests and a real isolated execution backend. The legacy subprocess runner is not a security sandbox.
 
-Each run creates a unique directory in `output/`. Each ingested run saves `source-index.json` with exact page-indexed excerpts. Successful generation saves `specs.json`, `spec-review.json`, `blueprint.json`, `implementation.py.txt` and `report.json`. Attempt-specific extraction/review files are retained, including rejected attempts. A blocked run has a report but no candidate. The report records input coverage, PDF hash, model, review and verification status. Source is saved as text deliberately.
+Each run creates a unique directory in `output/`. Each ingested run saves `source-index.json` with exact page-indexed excerpts. Successful generation saves `specs.json`, `spec-review.json`, `blueprint.json`, `implementation.py.txt` and `report.json`. Attempt-specific extraction/review files and raw reviewer response text are retained, including rejected attempts. A blocked run has a report but no candidate. The report records input coverage, PDF hash, model, review and verification status. Source is saved as text deliberately.
 
 ## Installation
 
@@ -46,8 +46,16 @@ The unit tests include a pRMSNorm regression fixture, source-anchor and review-c
 & ".\.venv\Scripts\python.exe" -m streamlit run app.py
 ```
 
+If a run fails after successful local grounding, resume its saved extraction:
+
+```powershell
+& ".\.venv\Scripts\python.exe" main.py path/to/research-paper.pdf --resume output/FAILED_RUN_ID
+```
+
+Use the same configured model, source PDF and optional image page selection. Resume checks the source hash, exact source index and extraction contract, starts a new output directory and **re-runs source review**; it does not skip the review, reuse a rejected extraction, or modify old artifacts. It currently resumes from the extraction checkpoint only, not from an accepted review or code generation checkpoint.
+
 CLI exit code 0 means generation completed; inspect `report.json` for verification status. Use a real architecture paper for substantive testing; the bundled hackathon blueprint is a component smoke-test input, not an architecture paper.
 
 ## V2 development
 
-See [baseline findings and remaining work](docs/v2-baseline.md). See [milestone 2 source review](docs/v2-source-review.md) and [source-anchor follow-up](docs/v2-source-anchors.md). Next steps are independent numerical verification in a genuinely isolated runtime, followed by measured repair and multi-paper evaluation.
+See [baseline findings and remaining work](docs/v2-baseline.md). See [milestone 2 source review](docs/v2-source-review.md) and [source-anchor follow-up](docs/v2-source-anchors.md). See [review recovery](docs/v2-review-recovery.md) for the recovery behavior. Next steps are independent numerical verification in a genuinely isolated runtime, followed by measured repair and multi-paper evaluation.

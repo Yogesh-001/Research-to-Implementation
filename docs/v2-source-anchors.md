@@ -36,5 +36,7 @@ Exact source IDs prove that an excerpt exists in the parsed PDF, not that it
 supports the model's claim. The reviewer uses the configured model in a second
 call and can make correlated mistakes. Text extraction may lose equations or
 diagrams; choose visual pages as necessary. OCR, multi-request document batching,
-quota-aware checkpoint resumption, and independent numerical validation are
+automatic quota-aware scheduling and resume beyond extraction, and independent numerical validation are
 not implemented here. No accuracy improvement is claimed until measured.
+
+See [review recovery](v2-review-recovery.md) for extraction-checkpoint resumption and saved raw review responses.

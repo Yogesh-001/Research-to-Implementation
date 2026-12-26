@@ -200,3 +200,38 @@ class SourceIDTests(unittest.TestCase):
                 parse_image_pages(value)
         with self.assertRaises(StageError):
             paper_content(PAGES, ["dummy"], [3])
+
+    def test_reviewer_single_quoted_id_is_normalized(self):
+        report = copy.deepcopy(REVIEW)
+        report["fact_checks"][0].update(status="contradicted", source_ids="P002-S001")
+        result = validate_review(report, ANCHORED_SPECS, PAGES, require_source_ids=True)
+        self.assertEqual(result["status"], "revision_required")
+        self.assertEqual(result["fact_checks"][0]["source_ids"], ["P002-S001"])
+
+    def test_reviewer_comma_separated_ids_are_normalized(self):
+        report = copy.deepcopy(REVIEW)
+        report["fact_checks"][0].update(status="contradicted", source_ids="P002-S001, P001-S001")
+        result = validate_review(report, ANCHORED_SPECS, PAGES, require_source_ids=True)
+        self.assertEqual(len(result["fact_checks"][0]["sources"]), 2)
+
+    def test_reviewer_can_cite_more_than_three_valid_segments(self):
+        pages = PAGES + ["A relevant further explanation."] * 3
+        report = copy.deepcopy(REVIEW)
+        report["fact_checks"][0].update(status="contradicted", source_ids=[
+            "P002-S001", "P003-S001", "P004-S001", "P005-S001",
+        ])
+        result = validate_review(report, ANCHORED_SPECS, pages, require_source_ids=True)
+        self.assertEqual(result["status"], "revision_required")
+        self.assertEqual(len(result["fact_checks"][0]["sources"]), 4)
+
+    def test_invalid_reviewer_list_identifies_fact(self):
+        report = copy.deepcopy(REVIEW)
+        report["fact_checks"][0]["source_ids"] = {"unexpected": "shape"}
+        with self.assertRaisesRegex(StageError, "F1: invalid source ID list"):
+            validate_review(report, ANCHORED_SPECS, PAGES, require_source_ids=True)
+
+    def test_contradiction_cannot_use_empty_anchors(self):
+        report = copy.deepcopy(REVIEW)
+        report["fact_checks"][0].update(status="contradicted", source_ids="")
+        with self.assertRaises(StageError):
+            validate_review(report, ANCHORED_SPECS, PAGES, require_source_ids=True)

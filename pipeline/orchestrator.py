@@ -7,7 +7,8 @@ from typing import Callable
 from uuid import uuid4
 
 from config import OUTPUT_DIR, get_model_name
-from pipeline.contracts import StageError
+from pipeline.contracts import StageError, json_object
+from pipeline.checkpoints import load_extraction_checkpoint
 from pipeline.source_contract import (
     format_pages, source_index, validate_grounded_specs, validate_review, bind_research_contract,
 )
@@ -57,7 +58,7 @@ class ResearchToCodeOrchestrator:
         else:
             print(f"[{agent}] {msg}")
 
-    def run(self, pdf_path: str | Path, *, image_pages=None) -> PipelineState:
+    def run(self, pdf_path: str | Path, *, image_pages=None, resume_from=None) -> PipelineState:
         state = PipelineState()
         pdf_path = Path(pdf_path)
         state.filename = pdf_path.name
@@ -103,15 +104,30 @@ class ResearchToCodeOrchestrator:
                 "source_contract_version": "source_ids_v1",
             })
             self._log("PDF Ingestion", f"Indexed {len(index)} source segments across {len(pages)} pages; rendered {len(images)} selected pages.")
-            # At most one re-extraction with feedback; no automatic code repair.
+            # At most one re-extraction with feedback; resume preserves the existing
+            # extraction attempt number. Review is never bypassed by resuming.
             feedback = None
+            resume_specs = None
+            start_attempt = 1
+            if resume_from is not None:
+                stage = "Resume Checkpoint"
+                start_attempt, resume_specs = load_extraction_checkpoint(
+                    resume_from, report, index, pages
+                )
+                report["resumed_from"] = str(Path(resume_from).resolve())
+                report["resumed_extraction_attempt"] = start_attempt
+                self._log(stage, f"Reusing {len(resume_specs['facts'])} locally checked facts; source/model review remains required.")
             report["specification_review"] = "in_progress"
-            for attempt in (1, 2):
+            for attempt in range(start_attempt, 3):
                 stage = "Research Analyst"
-                self._log(stage, f"Extracting source-grounded specifications (attempt {attempt}/2)...")
-                specs = self.analyst.analyze_paper(pages, images, feedback=feedback, image_pages=numbers)
+                reused = resume_specs is not None and attempt == start_attempt
+                if reused:
+                    specs = resume_specs
+                else:
+                    self._log(stage, f"Extracting source-grounded specifications (attempt {attempt}/2)...")
+                    specs = self.analyst.analyze_paper(pages, images, feedback=feedback, image_pages=numbers)
                 save(f"specs-attempt-{attempt}.json", specs)
-                record = {"attempt": attempt}
+                record = {"attempt": attempt, "reused_extraction": reused}
                 report["specification_attempts"].append(record)
                 stage = "Research Grounding"
                 try:
@@ -122,10 +138,46 @@ class ResearchToCodeOrchestrator:
                     feedback = {"error": str(exc), "prior_specs": specs}
                 else:
                     record["grounded_fact_count"] = len(specs["facts"])
+                    record["status"] = "grounded_pending_review"
+                    record["review_requests"] = []
                     stage = "Specification Reviewer"
-                    self._log(stage, f"Reviewing {len(specs['facts'])} source-grounded facts against the paper...")
-                    review = validate_review(self.reviewer.review(specs, pages, images, image_pages=numbers), specs, pages, require_source_ids=True)
-                    save(f"review-attempt-{attempt}.json", review)
+                    review_feedback = None
+                    # Retry only malformed review responses, once. Provider errors
+                    # stop immediately at the application level; do not consume
+                    # another extraction or another reviewer call automatically.
+                    for review_attempt in (1, 2):
+                        request_record = {"attempt": review_attempt, "status": "requested"}
+                        record["review_requests"].append(request_record)
+                        save("report.json", report)
+                        self._log(stage, f"Reviewing {len(specs['facts'])} source-grounded facts (review {review_attempt}/2)...")
+                        raw = self.reviewer.request_review(
+                            specs, pages, images, image_pages=numbers, feedback=review_feedback
+                        )
+                        raw_filename = f"review-response-{attempt}-{review_attempt}.txt"
+                        (directory / raw_filename).write_text(raw if isinstance(raw, str) else repr(raw), encoding="utf-8")
+                        request_record["response_file"] = raw_filename
+                        try:
+                            parsed = json_object(raw, stage)
+                            review = validate_review(parsed, specs, pages, require_source_ids=True)
+                        except StageError as exc:
+                            request_record["status"] = "invalid_review_contract"
+                            request_record["error"] = str(exc)
+                            record["status"] = "invalid_review_contract"
+                            save("report.json", report)
+                            if review_attempt == 2:
+                                raise StageError(stage, "review format invalid after two requests; resume this extraction after inspecting the saved responses") from None
+                            # Bound the repair feedback; the full response remains on disk.
+                            previous = raw if isinstance(raw, str) else repr(raw)
+                            review_feedback = {
+                                "error": str(exc),
+                                "previous_response": previous[:20_000],
+                                "previous_response_truncated": len(previous) > 20_000,
+                            }
+                            self._log(stage, "Invalid review response format; retrying review once, without re-extracting.")
+                            continue
+                        request_record["status"] = review["status"]
+                        save(f"review-attempt-{attempt}.json", review)
+                        break
                     record["status"] = review["status"]
                     if review["status"] == "model_review_accepted":
                         state.specs = specs

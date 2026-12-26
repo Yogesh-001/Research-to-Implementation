@@ -46,7 +46,7 @@ class PipelineTests(unittest.TestCase):
             msg = client.return_value.chat.completions.create.call_args.kwargs["messages"][1]["content"]
             self.assertIn(PAGES[1], msg[0]["text"])
 
-    def run_mocked(self, reviews, expect_failure=False, specs=None):
+    def run_mocked(self, reviews, expect_failure=False, specs=None, expect_review_failure=False, resume=False):
         import pipeline.orchestrator as module
         with tempfile.TemporaryDirectory() as directory, patch.object(module, "OUTPUT_DIR", Path(directory)), patch.object(
             module, "ResearchAnalystAgent"
@@ -56,25 +56,43 @@ class PipelineTests(unittest.TestCase):
             source = Path(directory) / "paper.pdf"
             source.write_bytes(b"synthetic mocked document")
             analyst.return_value.analyze_paper.side_effect = specs or [ANCHORED_SPECS, ANCHORED_SPECS]
-            reviewer.return_value.review.side_effect = reviews
+            reviewer.return_value.request_review.side_effect = [json.dumps(r) if isinstance(r, dict) else r for r in reviews]
             architect.return_value.design_blueprint.return_value = copy.deepcopy(GROUNDED_BLUEPRINT)
             engineer.return_value.generate_code.return_value = CODE
             pdf.return_value.__enter__.return_value.get_ingestion_payload.return_value = {
                 "pages": PAGES, "page_images": [], "image_pages": [], "page_count": len(PAGES)
             }
             orchestrator = module.ResearchToCodeOrchestrator(log_callback=MagicMock())
-            if expect_failure:
+            kwargs = {}
+            if resume:
+                # Reproduce a historical run where local grounding succeeded
+                # but the provider/reviewer subsequently failed.
+                from pipeline.source_contract import source_index
+                old_run = Path(directory) / "old-run"
+                old_run.mkdir()
+                old_report = {
+                    "status": "failed", "source_sha256": module._sha256(source),
+                    "model": module.get_model_name(), "source_review_model": module.get_model_name(),
+                    "source_contract_version": "source_ids_v1", "rendered_pdf_pages": [],
+                    "specification_attempts": [{"attempt": 1, "grounded_fact_count": len(ANCHORED_SPECS["facts"])}],
+                }
+                (old_run / "report.json").write_text(json.dumps(old_report), encoding="utf-8")
+                (old_run / "source-index.json").write_text(json.dumps(source_index(PAGES)), encoding="utf-8")
+                (old_run / "specs-attempt-1.json").write_text(json.dumps(ANCHORED_SPECS), encoding="utf-8")
+                kwargs["resume_from"] = old_run
+                before = (old_run / "report.json").read_bytes()
+            if expect_failure or expect_review_failure:
                 with self.assertRaises(StageError):
-                    orchestrator.run(source)
-                reports = list(Path(directory).glob("*/report.json"))
+                    orchestrator.run(source, **kwargs)
+                reports = [p for p in Path(directory).glob("*/report.json") if p.parent.name != "old-run"]
                 self.assertEqual(len(reports), 1)
                 report = json.loads(reports[0].read_text(encoding="utf-8"))
-                self.assertEqual(report["status"], "blocked_specification")
+                self.assertEqual(report["status"], "failed" if expect_review_failure else "blocked_specification")
                 architect.return_value.design_blueprint.assert_not_called()
                 engineer.return_value.generate_code.assert_not_called()
                 self.assertFalse(list(Path(directory).glob("*/implementation.py.txt")))
             else:
-                state = orchestrator.run(source)
+                state = orchestrator.run(source, **kwargs)
                 report = json.loads(state.report_path.read_text(encoding="utf-8"))
                 self.assertFalse(state.success)
                 self.assertFalse(report["runtime_executed"])
@@ -88,7 +106,10 @@ class PipelineTests(unittest.TestCase):
                 self.assertTrue((state.output_path.parent / "source-index.json").exists())
                 self.assertEqual(state.specs["facts"][0]["source"]["quote"], PAGES[1])
                 self.assertTrue((state.output_path.parent / "spec-review.json").exists())
+                self.assertTrue(list(state.output_path.parent.glob("review-response-*.txt")))
                 engineer.return_value.repair_code.assert_not_called()
+            if resume:
+                self.assertEqual((old_run / "report.json").read_bytes(), before)
             return report, analyst.return_value.analyze_paper.call_count
 
     def test_orchestrator_saves_explicit_unverified_report(self):
@@ -114,3 +135,29 @@ class PipelineTests(unittest.TestCase):
         report, calls = self.run_mocked([REVIEW], specs=[bad, ANCHORED_SPECS])
         self.assertEqual(calls, 2)
         self.assertEqual(report["specification_attempts"][0]["status"], "invalid_source_contract")
+
+    def test_schema_retry_does_not_repeat_extraction(self):
+        malformed = copy.deepcopy(REVIEW)
+        malformed["fact_checks"][0]["source_ids"] = {"wrong": "shape"}
+        report, calls = self.run_mocked([malformed, REVIEW])
+        self.assertEqual(calls, 1)
+        requests = report["specification_attempts"][0]["review_requests"]
+        self.assertEqual([r["status"] for r in requests], ["invalid_review_contract", "model_review_accepted"])
+
+    def test_two_invalid_review_responses_stop(self):
+        malformed = {"fact_checks": [], "issues": []}
+        report, calls = self.run_mocked([malformed, malformed], expect_review_failure=True)
+        self.assertEqual(calls, 1)
+        self.assertEqual(report["failed_stage"], "Specification Reviewer")
+        self.assertEqual(len(report["specification_attempts"][0]["review_requests"]), 2)
+
+    def test_resume_reuses_extraction_but_requires_review(self):
+        report, calls = self.run_mocked([REVIEW], resume=True)
+        self.assertEqual(calls, 0)
+        self.assertTrue(report["specification_attempts"][0]["reused_extraction"])
+        self.assertEqual(report["specification_attempts"][0]["review_requests"][0]["status"], "model_review_accepted")
+
+    def test_provider_error_not_retried_at_pipeline_level(self):
+        report, calls = self.run_mocked([StageError("Specification Reviewer", "HTTP 429")], expect_review_failure=True)
+        self.assertEqual(calls, 1)
+        self.assertEqual(len(report["specification_attempts"][0]["review_requests"]), 1)

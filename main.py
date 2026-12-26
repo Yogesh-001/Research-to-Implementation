@@ -18,6 +18,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 from pipeline.orchestrator import ResearchToCodeOrchestrator
 from pipeline.source_contract import parse_image_pages
+from pipeline.contracts import StageError
 
 def main():
     load_dotenv()
@@ -25,6 +26,7 @@ def main():
     parser = argparse.ArgumentParser(description="Generate an unverified implementation candidate from a research PDF.")
     parser.add_argument("pdf_path")
     parser.add_argument("--image-pages", default="", help="Optional comma-separated PDF pages to render (maximum 3); default text-only.")
+    parser.add_argument("--resume", type=Path, metavar="RUN_DIR", help="Reuse the last locally checked extraction from a failed run with the same PDF, model and image pages. Review runs again.")
     args = parser.parse_args()
     try:
         image_pages = parse_image_pages(args.image_pages)
@@ -40,7 +42,7 @@ def main():
 
     try:
         orchestrator = ResearchToCodeOrchestrator(log_callback=log_callback)
-        state = orchestrator.run(pdf_path, image_pages=image_pages)
+        state = orchestrator.run(pdf_path, image_pages=image_pages, resume_from=args.resume)
         
         print("\n" + "=" * 60)
         print("  Pipeline Execution Summary")
@@ -56,8 +58,11 @@ def main():
         
         print(f"  Report:             {state.report_path.resolve()}")
             
+    except StageError as e:
+        print(f"\nPipeline stopped: {e}")
+        sys.exit(1)
     except Exception as e:
-        print(f"\nCRITICAL: Pipeline crashed with unhandled exception: {e}")
+        print(f"\nCRITICAL: Pipeline failed: {type(e).__name__}: {e}")
         sys.exit(1)
 
 if __name__ == "__main__":
