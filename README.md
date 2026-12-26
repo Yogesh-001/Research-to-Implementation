@@ -11,7 +11,7 @@ A research-paper-to-PyTorch candidate generation pipeline, originally created fo
 5. **Code engineer**: produce a candidate PyTorch implementation from that blueprint and research contract.
 6. **Static critic**: check that the candidate contains required classes and compiles as Python, without running it.
 
-**Status:** `generated_unverified` means a candidate passed structural checks, not that it reproduces the paper. `model_review_accepted` is an LLM-based source review, using the configured model, not independent mathematical proof. Matching source quotes and a declared blueprint mapping do not guarantee semantic correctness. Generated source is never imported or executed by the V2 pipeline. Automatic code repair remains paused pending independent tests and a real isolated execution backend. The legacy subprocess runner is not a security sandbox.
+**Status:** `generated_unverified` means a candidate passed structural checks, not that it reproduces the paper. `model_review_accepted` is an LLM-based source review, using the configured model, not independent mathematical proof. Matching source quotes and a declared blueprint mapping do not guarantee semantic correctness. Generated source is never imported or executed by the V2 pipeline. Automatic code repair loops remain paused pending independent tests and a real isolated execution backend. A separate, manually requested evidence-driven repair proposes bounded edits without executing them. The legacy subprocess runner is not a security sandbox.
 
 Each run creates a unique directory in `output/`. Each ingested run saves `source-index.json` with exact page-indexed excerpts. Successful generation saves `specs.json`, `spec-review.json`, `blueprint.json`, `implementation.py.txt` and `report.json`. Attempt-specific extraction/review files and raw reviewer response text are retained, including rejected attempts. A blocked run has a report but no candidate. The report records input coverage, PDF hash, model, review and verification status. Source is saved as text deliberately.
 
@@ -59,6 +59,10 @@ CLI exit code 0 means generation completed; inspect `report.json` for verificati
 ## Targeted RMSNorm benchmark (reviewed code only)
 
 See [the validation notes](docs/v2-rmsnorm-validation.md) for the paper-versus-author rounding distinction, confirmed zero-state GRU failure, commands, and limitations. The targeted benchmark requires PyTorch and explicit trust in a manually reviewed candidate; it does not execute arbitrary generated code automatically or provide isolation.
+
+## Manual evidence-driven repair
+
+With a saved failed targeted validation report, run `python -m pipeline.repair_candidate output/RUN_ID --validation-report output/RUN_ID/targeted-validation.json`. It checks the original digest and saved test verdicts, makes one model request for bounded exact edits, and saves a new unverified candidate with a diff and assumptions. See [validation notes](docs/v2-rmsnorm-validation.md) for extended baseline and retest commands. The repaired candidate is never executed by the repair command; review it before manual retesting.
 
 ## V2 development
 
