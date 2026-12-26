@@ -23,7 +23,7 @@ pages where available. Look for rounding/indexing errors, wrong axes, missing
 terms, altered denominator or epsilon placement, invented defaults, omitted
 variants central to the target, and incorrect shapes. Audit all equations,
 architectural components, dimension flow and hyperparameters for consistency with
-the facts. Distinguish unspecified engineering choices from paper requirements.
+the facts. Distinguish unspecified engineering choices from paper requirements. Scope the review to the target module implementation. Separate conditions that qualify analytical properties from requirements on valid runtime inputs: do not ask for new input restrictions just to make a theorem true. If an analytical claim is included, flag material misstatement, but do not require all derivations or unrelated theoretical coverage.
 Do not flag an assumption solely because it is not prescribed if it is clearly
 labelled and doesn't conflict with the source. Report material omissions or
 inconsistencies as issues; don't demand unrelated baselines or training details

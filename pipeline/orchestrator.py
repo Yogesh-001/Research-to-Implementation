@@ -8,9 +8,9 @@ from uuid import uuid4
 
 from config import OUTPUT_DIR, get_model_name
 from pipeline.contracts import StageError, json_object
-from pipeline.checkpoints import load_extraction_checkpoint
+from pipeline.checkpoints import load_resume_checkpoint
 from pipeline.source_contract import (
-    format_pages, source_index, validate_grounded_specs, validate_review, bind_research_contract,
+    format_pages, source_index, validate_grounded_specs, validate_review, bind_research_contract, revision_feedback,
 )
 from pipeline.pdf_ingestion import PDFIngestion
 from pipeline.agents import (
@@ -111,13 +111,31 @@ class ResearchToCodeOrchestrator:
             start_attempt = 1
             if resume_from is not None:
                 stage = "Resume Checkpoint"
-                start_attempt, resume_specs = load_extraction_checkpoint(
-                    resume_from, report, index, pages
-                )
+                checkpoint = load_resume_checkpoint(resume_from, report, index, pages)
+                start_attempt = checkpoint.attempt
                 report["resumed_from"] = str(Path(resume_from).resolve())
+                report["resume_mode"] = checkpoint.mode
                 report["resumed_extraction_attempt"] = start_attempt
-                self._log(stage, f"Reusing {len(resume_specs['facts'])} locally checked facts; source/model review remains required.")
+                if checkpoint.mode == "pending_revision":
+                    # Preserve the original reviewed extraction as attempt 1.
+                    # Do not call the reviewer again until the revision is ready.
+                    save("specs-attempt-1.json", checkpoint.specs)
+                    save("review-attempt-1.json", checkpoint.review)
+                    report["specification_attempts"].append({
+                        "attempt": 1,
+                        "status": "revision_required",
+                        "grounded_fact_count": len(checkpoint.specs["facts"]),
+                        "reused_extraction": True,
+                        "reused_review": True,
+                        "origin_run": report["resumed_from"],
+                    })
+                    feedback = revision_feedback(checkpoint.specs, checkpoint.review)
+                    self._log(stage, "Reusing the completed review; continuing directly with the remaining specification revision.")
+                else:
+                    resume_specs = checkpoint.specs
+                    self._log(stage, f"Reusing {len(resume_specs['facts'])} locally checked facts; source/model review remains required.")
             report["specification_review"] = "in_progress"
+            save("report.json", report)
             for attempt in range(start_attempt, 3):
                 stage = "Research Analyst"
                 reused = resume_specs is not None and attempt == start_attempt
@@ -188,7 +206,7 @@ class ResearchToCodeOrchestrator:
                         save("spec-review.json", review)
                         save("report.json", report)
                         break
-                    feedback = {"review": review, "prior_specs": specs}
+                    feedback = revision_feedback(specs, review)
                 save("report.json", report)
                 if attempt == 1:
                     self._log("System", "Specification needs revision. Re-extracting once from the source.")

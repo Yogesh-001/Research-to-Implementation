@@ -46,13 +46,13 @@ The unit tests include a pRMSNorm regression fixture, source-anchor and review-c
 & ".\.venv\Scripts\python.exe" -m streamlit run app.py
 ```
 
-If a run fails after successful local grounding, resume its saved extraction:
+If a run fails after successful local grounding or after a review requests a revision, resume the saved checkpoint:
 
 ```powershell
 & ".\.venv\Scripts\python.exe" main.py path/to/research-paper.pdf --resume output/FAILED_RUN_ID
 ```
 
-Use the same configured model, source PDF and optional image page selection. Resume checks the source hash, exact source index and extraction contract, starts a new output directory and **re-runs source review**; it does not skip the review, reuse a rejected extraction, or modify old artifacts. It currently resumes from the extraction checkpoint only, not from an accepted review or code generation checkpoint.
+Use the same configured model, source PDF and optional image page selection. Resume checks the source hash, exact source index and extraction contract, and starts a new output directory without modifying old artifacts. If the local extraction was grounded but review was interrupted, review runs again. If a completed first review requested a revision, resume reuses its recorded findings and starts the remaining extraction attempt directly; the revised specification must still pass review. It does not resume from an accepted review or code generation checkpoint, or bypass the two-extraction-attempt limit.
 
 CLI exit code 0 means generation completed; inspect `report.json` for verification status. Use a real architecture paper for substantive testing; the bundled hackathon blueprint is a component smoke-test input, not an architecture paper.
 

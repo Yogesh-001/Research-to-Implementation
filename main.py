@@ -26,7 +26,7 @@ def main():
     parser = argparse.ArgumentParser(description="Generate an unverified implementation candidate from a research PDF.")
     parser.add_argument("pdf_path")
     parser.add_argument("--image-pages", default="", help="Optional comma-separated PDF pages to render (maximum 3); default text-only.")
-    parser.add_argument("--resume", type=Path, metavar="RUN_DIR", help="Reuse the last locally checked extraction from a failed run with the same PDF, model and image pages. Review runs again.")
+    parser.add_argument("--resume", type=Path, metavar="RUN_DIR", help="Resume locally checked extraction or a completed review awaiting its revision, with the same PDF, model and image pages.")
     args = parser.parse_args()
     try:
         image_pages = parse_image_pages(args.image_pages)

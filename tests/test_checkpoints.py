@@ -5,10 +5,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from pipeline.checkpoints import load_extraction_checkpoint
+from pipeline.checkpoints import load_extraction_checkpoint, load_resume_checkpoint
 from pipeline.contracts import StageError
-from pipeline.source_contract import source_index
-from test_source_contract import ANCHORED_SPECS, PAGES
+from pipeline.source_contract import source_index, validate_review, revision_feedback
+from test_source_contract import ANCHORED_SPECS, PAGES, REVIEW
 
 
 class CheckpointTests(unittest.TestCase):
@@ -80,3 +80,37 @@ class CheckpointTests(unittest.TestCase):
         self.write("report.json", self.previous)
         with self.assertRaises(StageError):
             self.load()
+
+    def pending_revision(self):
+        self.previous["specification_attempts"][0]["status"] = "revision_required"
+        self.write("report.json", self.previous)
+        review = {**REVIEW, "issues": [
+            {"description": "Qualify a theoretical claim, without changing the forward computation.", "source_ids": ["P002-S001"]}
+        ]}
+        self.write("review-attempt-1.json", validate_review(review, ANCHORED_SPECS, PAGES, require_source_ids=True))
+
+    def test_pending_revision_resumes_at_attempt_two(self):
+        self.pending_revision()
+        plan = load_resume_checkpoint(self.directory, self.current, self.index, PAGES)
+        self.assertEqual(plan.mode, "pending_revision")
+        self.assertEqual(plan.attempt, 2)
+        self.assertEqual(plan.review["status"], "revision_required")
+        feedback = revision_feedback(plan.specs, plan.review)
+        self.assertEqual(feedback["review"]["supported_fact_ids"], ["F1", "F2"])
+        self.assertEqual(feedback["review"]["issues"][0]["source_ids"], ["P002-S001"])
+        self.assertNotIn("source", feedback["prior_specs"]["facts"][0])
+        self.assertNotIn("sources", feedback["review"]["issues"][0])
+
+    def test_pending_revision_requires_matching_rejected_review(self):
+        self.pending_revision()
+        self.write("review-attempt-1.json", REVIEW)
+        with self.assertRaises(StageError):
+            load_resume_checkpoint(self.directory, self.current, self.index, PAGES)
+
+    def test_pending_revision_cannot_extend_revision_budget(self):
+        self.pending_revision()
+        self.previous["specification_attempts"][0]["attempt"] = 2
+        self.write("report.json", self.previous)
+        self.write("specs-attempt-2.json", ANCHORED_SPECS)
+        with self.assertRaises(StageError):
+            load_resume_checkpoint(self.directory, self.current, self.index, PAGES)

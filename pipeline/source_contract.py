@@ -238,6 +238,27 @@ def validate_review(report, specs, pages, *, require_source_ids=False):
             "fact_checks": checks, "issues": issues, "external_verification": False}
 
 
+
+def revision_feedback(specs, review):
+    """Send only needed source-review findings and IDs, not duplicate quotations.
+
+    The full indexed paper is already included in the analyst prompt. The
+    original resolved facts and full review stay in the output artifacts.
+    """
+    def compact_item(item):
+        return {k: copy.deepcopy(v) for k, v in item.items() if k not in ("source", "sources")}
+
+    compact_specs = {**copy.deepcopy(specs), "facts": [compact_item(f) for f in specs["facts"]]}
+    return {
+        "prior_specs": compact_specs,
+        "review": {
+            "status": review["status"],
+            "supported_fact_ids": [c["id"] for c in review["fact_checks"] if c["status"] == "supported"],
+            "rejected_fact_checks": [compact_item(c) for c in review["fact_checks"] if c["status"] != "supported"],
+            "issues": [compact_item(issue) for issue in review["issues"]],
+        },
+    }
+
 def bind_research_contract(blueprint, specs):
     """Validate coverage declarations; copy original facts, never architect paraphrases.
 

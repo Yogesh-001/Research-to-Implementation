@@ -48,7 +48,7 @@ class SoftwareArchitectAgent:
         system_prompt = (
             "You are an expert PyTorch Software Architect.\n"
             "Your job is to take a research paper's architectural specifications and reference engineering patterns, "
-            "and design a detailed implementation blueprint for a runnable PyTorch candidate. Preserve every source-grounded fact over retrieved patterns; identify assumptions explicitly. Do not alter rounding rules or formulas. Reference examples provide coding patterns, not research evidence.\n\n"
+            "and design a detailed implementation blueprint for a runnable PyTorch candidate. Preserve every source-grounded fact over retrieved patterns; identify assumptions explicitly. Do not alter rounding rules or formulas. Reference examples provide coding patterns, not research evidence. Distinguish theoretical property assumptions from valid input constraints; rely on framework autodiff for gradients unless the research requires a custom backward implementation.\n\n"
             "You must output ONLY a JSON object containing:\n"
             "{\n"
             "  \"model_name\": \"Name of the model\",\n"

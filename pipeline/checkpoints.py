@@ -1,14 +1,15 @@
-"""Load a local extraction checkpoint without bypassing source review.
+"""Load local extraction or pending-revision checkpoints without bypassing review.
 
 Resume creates a new run, never modifies the original artifacts. It re-indexes
 the same PDF and revalidates the saved extraction before any model call.
 """
 
+from dataclasses import dataclass
 import json
 from pathlib import Path
 
 from pipeline.contracts import StageError
-from pipeline.source_contract import validate_grounded_specs
+from pipeline.source_contract import validate_grounded_specs, validate_review
 
 STAGE = "Resume Checkpoint"
 
@@ -20,7 +21,15 @@ def _read_json(path):
         raise StageError(STAGE, f"cannot read {path.name}") from None
 
 
-def load_extraction_checkpoint(directory, current_report, current_index, pages):
+@dataclass
+class ResumeCheckpoint:
+    mode: str
+    attempt: int
+    specs: dict
+    review: dict | None = None
+
+
+def load_resume_checkpoint(directory, current_report, current_index, pages):
     directory = Path(directory)
     previous = _read_json(directory / "report.json")
     if not isinstance(previous, dict) or previous.get("status") not in ("failed", "pending"):
@@ -37,8 +46,8 @@ def load_extraction_checkpoint(directory, current_report, current_index, pages):
     attempt = record.get("attempt")
     if type(attempt) is not int or attempt not in (1, 2):
         raise StageError(STAGE, "invalid extraction attempt number")
-    if record.get("status") in ("revision_required", "invalid_source_contract"):
-        raise StageError(STAGE, "most recent extraction was rejected; start a new run")
+    if record.get("status") == "invalid_source_contract":
+        raise StageError(STAGE, "most recent extraction failed source grounding; start a new run")
     count = record.get("grounded_fact_count")
     if type(count) is not int or count < 1:
         raise StageError(STAGE, "the prior run did not complete local source validation")
@@ -46,4 +55,21 @@ def load_extraction_checkpoint(directory, current_report, current_index, pages):
     validated = validate_grounded_specs(raw, pages, require_source_ids=True)
     if len(validated["facts"]) != count:
         raise StageError(STAGE, "saved extraction fact count differs from the prior run")
-    return attempt, validated
+    if record.get("status") == "revision_required":
+        if attempt != 1:
+            raise StageError(STAGE, "the permitted specification revision has already been used")
+        prior_review = _read_json(directory / "review-attempt-1.json")
+        review = validate_review(prior_review, validated, pages, require_source_ids=True)
+        if review["status"] != "revision_required":
+            raise StageError(STAGE, "saved review does not match the pending revision status")
+        return ResumeCheckpoint("pending_revision", 2, validated, review)
+    return ResumeCheckpoint("grounded_extraction", attempt, validated)
+
+
+def load_extraction_checkpoint(directory, current_report, current_index, pages):
+    """Compatibility helper for callers that only accept an extraction checkpoint."""
+    checkpoint = load_resume_checkpoint(directory, current_report, current_index, pages)
+    if checkpoint.mode != "grounded_extraction":
+        raise StageError(STAGE, "checkpoint requires a revision; use revision-aware resume")
+    return checkpoint.attempt, checkpoint.specs
+

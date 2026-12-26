@@ -20,7 +20,11 @@ footnotes. Distinguish the paper's actual claims from engineering assumptions.
 Do not silently replace formulas with familiar implementation conventions.
 Capture exact operations, order, axes, indexing, rounding, initialization,
 denominators, conditions, numerical constants and epsilon placement whenever
-the paper specifies them. Do not invent defaults. Do not treat unrelated
+the paper specifies them. Do not invent defaults. Distinguish a condition on an analytical claim (such
+as scaling invariance) from constraints on the module input domain. Do not
+turn proof assumptions into runtime restrictions. Focus on the computation
+and behavior needed to implement the target, rather than extracting every
+theorem, proof, baseline, or training-result claim. Do not treat unrelated
 baselines or experimental comparisons as required implementation variants.
 
 Return only JSON:
@@ -57,7 +61,7 @@ unspecified, list it in assumptions; do not claim it is required by the paper.
 """
         content = paper_content(pages, page_images, image_pages)
         if feedback:
-            content.append({"type": "text", "text": "A prior extraction was rejected. Re-extract from the paper and resolve these findings, without copying unsupported claims:\n" +
+            content.append({"type": "text", "text": "A prior extraction needs correction. Return a complete revised specification, not a patch. Make the smallest source-supported corrections to resolve the review findings; retain correct facts, variants, source IDs and existing fact IDs where possible. Recheck the actual source rather than blindly following reviewer claims. Clarify conditions on theoretical claims without turning them into implementation constraints. Do not introduce unrelated proofs or baselines:\n" +
                             json.dumps(feedback, ensure_ascii=False)})
         try:
             response = self.client.chat.completions.create(

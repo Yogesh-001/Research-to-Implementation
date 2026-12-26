@@ -76,6 +76,10 @@ class PipelineTests(unittest.TestCase):
                     "source_contract_version": "source_ids_v1", "rendered_pdf_pages": [],
                     "specification_attempts": [{"attempt": 1, "grounded_fact_count": len(ANCHORED_SPECS["facts"])}],
                 }
+                if resume == "pending_revision":
+                    old_report["specification_attempts"][0]["status"] = "revision_required"
+                    pending = {**REVIEW, "issues": [{"description": "Qualify claim", "source_ids": ["P002-S001"]}]}
+                    (old_run / "review-attempt-1.json").write_text(json.dumps(pending), encoding="utf-8")
                 (old_run / "report.json").write_text(json.dumps(old_report), encoding="utf-8")
                 (old_run / "source-index.json").write_text(json.dumps(source_index(PAGES)), encoding="utf-8")
                 (old_run / "specs-attempt-1.json").write_text(json.dumps(ANCHORED_SPECS), encoding="utf-8")
@@ -110,6 +114,16 @@ class PipelineTests(unittest.TestCase):
                 engineer.return_value.repair_code.assert_not_called()
             if resume:
                 self.assertEqual((old_run / "report.json").read_bytes(), before)
+            if resume == "pending_revision":
+                self.assertEqual(report["resume_mode"], "pending_revision")
+                self.assertEqual(analyst.return_value.analyze_paper.call_count, 1)
+                feedback = analyst.return_value.analyze_paper.call_args.kwargs["feedback"]
+                self.assertEqual(feedback["review"]["issues"][0]["description"], "Qualify claim")
+                new_runs = [p.parent for p in Path(directory).glob("*/report.json") if p.parent.name != "old-run"]
+                self.assertEqual(len(new_runs), 1)
+                self.assertTrue((new_runs[0] / "review-attempt-1.json").exists())
+                self.assertTrue((new_runs[0] / "specs-attempt-1.json").exists())
+                self.assertTrue(report["specification_attempts"][0]["reused_review"])
             return report, analyst.return_value.analyze_paper.call_count
 
     def test_orchestrator_saves_explicit_unverified_report(self):
@@ -161,3 +175,22 @@ class PipelineTests(unittest.TestCase):
         report, calls = self.run_mocked([StageError("Specification Reviewer", "HTTP 429")], expect_review_failure=True)
         self.assertEqual(calls, 1)
         self.assertEqual(len(report["specification_attempts"][0]["review_requests"]), 1)
+
+
+    def test_resume_pending_revision_skips_completed_review(self):
+        report, calls = self.run_mocked([REVIEW], resume="pending_revision")
+        self.assertEqual(calls, 1)
+        self.assertEqual([a["attempt"] for a in report["specification_attempts"]], [1, 2])
+        self.assertEqual(report["specification_attempts"][0]["status"], "revision_required")
+        self.assertTrue(report["specification_attempts"][0]["reused_review"])
+        self.assertEqual(len(report["specification_attempts"][1]["review_requests"]), 1)
+
+    def test_revision_provider_failure_preserves_pending_review(self):
+        report, calls = self.run_mocked(
+            [], specs=[StageError("Research Analyst", "HTTP 503")],
+            resume="pending_revision", expect_review_failure=True,
+        )
+        self.assertEqual(report["failed_stage"], "Research Analyst")
+        self.assertEqual(calls, 1)
+        self.assertEqual(len(report["specification_attempts"]), 1)
+        self.assertTrue(report["specification_attempts"][0]["reused_review"])
