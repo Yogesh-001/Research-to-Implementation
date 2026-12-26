@@ -4,16 +4,16 @@ A research-paper-to-PyTorch candidate generation pipeline, originally created fo
 
 ## What it does today
 
-1. **PDF ingestion**: extract text from every PDF page and render up to the first three page images with PyMuPDF. Documents above the 160,000-character labelled-text budget stop explicitly instead of being silently truncated.
-2. **Research analyst**: extract architectural specifications, equations, concrete implementation requirements, source quotes with PDF page numbers, and explicitly labelled assumptions.
-3. **Specification reviewer**: deterministically check that each exact quote exists on the claimed page, then use a separate model call to review the interpretation and missing requirements. One re-extraction is allowed after a rejected source contract or substantive review. If both attempts fail, no code is generated.
+1. **PDF ingestion**: extract and index text from every PDF page using PyMuPDF. Text-only by default; optionally render up to three explicitly selected PDF pages. Documents above the 160,000-character labelled-text budget stop explicitly instead of being silently truncated.
+2. **Research analyst**: extract architectural specifications, equations, concrete implementation requirements, locally assigned source segment IDs, and explicitly labelled assumptions.
+3. **Specification reviewer**: resolve each selected source ID to the original PDF excerpt locally (without model-generated quotations), then use a separate model call to review the interpretation and missing requirements. One re-extraction is allowed after a rejected source contract or substantive review. If both attempts fail, no code is generated.
 4. **Software architect**: retrieve PyTorch reference patterns and map every source-grounded fact to implementation classes. The original reviewed facts are copied into the blueprint.
 5. **Code engineer**: produce a candidate PyTorch implementation from that blueprint and research contract.
 6. **Static critic**: check that the candidate contains required classes and compiles as Python, without running it.
 
 **Status:** `generated_unverified` means a candidate passed structural checks, not that it reproduces the paper. `model_review_accepted` is an LLM-based source review, using the configured model, not independent mathematical proof. Matching source quotes and a declared blueprint mapping do not guarantee semantic correctness. Generated source is never imported or executed by the V2 pipeline. Automatic code repair remains paused pending independent tests and a real isolated execution backend. The legacy subprocess runner is not a security sandbox.
 
-Each run creates a unique directory in `output/`. Successful generation saves `specs.json`, `spec-review.json`, `blueprint.json`, `implementation.py.txt` and `report.json`. Attempt-specific extraction/review files are retained, including rejected attempts. A blocked run has a report but no candidate. The report records input coverage, PDF hash, model, review and verification status. Source is saved as text deliberately.
+Each run creates a unique directory in `output/`. Each ingested run saves `source-index.json` with exact page-indexed excerpts. Successful generation saves `specs.json`, `spec-review.json`, `blueprint.json`, `implementation.py.txt` and `report.json`. Attempt-specific extraction/review files are retained, including rejected attempts. A blocked run has a report but no candidate. The report records input coverage, PDF hash, model, review and verification status. Source is saved as text deliberately.
 
 ## Installation
 
@@ -26,7 +26,7 @@ py -3.12 -m venv .venv
 
 For PowerShell, no activation is required. The tokenizer dependency is constrained below version 1 because the V1 ChromaDB default embedding function failed with tokenizers 1.0.1. PyTorch is not required to generate and statically check code; it will be needed for future numerical execution. Install a suitable CPU/GPU build separately if needed for trusted local development.
 
-Copy `.env.example` to `.env` and configure an OpenAI or Azure OpenAI compatible provider. For an OpenAI-compatible endpoint, set `MODEL_PROVIDER=openai`, `OPENAI_API_KEY`, `OPENAI_MODEL` and `OPENAI_BASE_URL` as appropriate. Never commit secrets; `.env` and virtual environments are ignored. The input PDF text and images are sent to your configured model provider.
+Copy `.env.example` to `.env` and configure an OpenAI or Azure OpenAI compatible provider. For an OpenAI-compatible endpoint, set `MODEL_PROVIDER=openai`, `OPENAI_API_KEY`, `OPENAI_MODEL` and `OPENAI_BASE_URL` as appropriate. Never commit secrets; `.env` and virtual environments are ignored. The input PDF text and any explicitly selected page images are sent to your configured model provider.
 
 ## Check the components and run tests
 
@@ -41,6 +41,8 @@ The unit tests include a pRMSNorm regression fixture, source-anchor and review-c
 
 ```powershell
 & ".\.venv\Scripts\python.exe" main.py path/to/research-paper.pdf
+# Optional selective visual evidence:
+& ".\.venv\Scripts\python.exe" main.py path/to/research-paper.pdf --image-pages 3,7
 & ".\.venv\Scripts\python.exe" -m streamlit run app.py
 ```
 
@@ -48,4 +50,4 @@ CLI exit code 0 means generation completed; inspect `report.json` for verificati
 
 ## V2 development
 
-See [baseline findings and remaining work](docs/v2-baseline.md). See [milestone 2 source review](docs/v2-source-review.md) for current behavior and limitations. Next steps are independent numerical verification in a genuinely isolated runtime, followed by measured repair and multi-paper evaluation.
+See [baseline findings and remaining work](docs/v2-baseline.md). See [milestone 2 source review](docs/v2-source-review.md) and [source-anchor follow-up](docs/v2-source-anchors.md). Next steps are independent numerical verification in a genuinely isolated runtime, followed by measured repair and multi-paper evaluation.

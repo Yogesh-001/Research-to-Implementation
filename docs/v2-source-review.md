@@ -1,5 +1,7 @@
 # V2 milestone 2: source-grounded specification review
 
+> Historical milestone description: see the [source-anchor follow-up](v2-source-anchors.md) for the current text-first, source-ID contract.
+
 ## Motivation
 
 In the V1 pRMSNorm experiment, the wrong ceiling-based subset calculation was

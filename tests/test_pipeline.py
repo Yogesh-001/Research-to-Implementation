@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from test_contracts import CODE
-from test_source_contract import PAGES, SPECS, REVIEW, GROUNDED_BLUEPRINT
+from test_source_contract import PAGES, SPECS, REVIEW, GROUNDED_BLUEPRINT, ANCHORED_SPECS
 from pipeline.contracts import StageError
 
 HAS_DEPS = all(importlib.util.find_spec(name) for name in ("openai", "chromadb", "pymupdf", "dotenv"))
@@ -55,12 +55,12 @@ class PipelineTests(unittest.TestCase):
         ) as architect, patch.object(module, "CodeEngineerAgent") as engineer, patch.object(module, "PDFIngestion") as pdf:
             source = Path(directory) / "paper.pdf"
             source.write_bytes(b"synthetic mocked document")
-            analyst.return_value.analyze_paper.side_effect = specs or [SPECS, SPECS]
+            analyst.return_value.analyze_paper.side_effect = specs or [ANCHORED_SPECS, ANCHORED_SPECS]
             reviewer.return_value.review.side_effect = reviews
             architect.return_value.design_blueprint.return_value = copy.deepcopy(GROUNDED_BLUEPRINT)
             engineer.return_value.generate_code.return_value = CODE
             pdf.return_value.__enter__.return_value.get_ingestion_payload.return_value = {
-                "pages": PAGES, "page_images": [], "page_count": len(PAGES)
+                "pages": PAGES, "page_images": [], "image_pages": [], "page_count": len(PAGES)
             }
             orchestrator = module.ResearchToCodeOrchestrator(log_callback=MagicMock())
             if expect_failure:
@@ -83,6 +83,10 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(report["specification_review"], "model_review_accepted")
                 self.assertEqual(state.output_path.read_text(), CODE)
                 self.assertEqual(report["text_pages_supplied"], 2)
+                self.assertEqual(report["input_mode"], "text_only")
+                self.assertEqual(report["rendered_pdf_pages"], [])
+                self.assertTrue((state.output_path.parent / "source-index.json").exists())
+                self.assertEqual(state.specs["facts"][0]["source"]["quote"], PAGES[1])
                 self.assertTrue((state.output_path.parent / "spec-review.json").exists())
                 engineer.return_value.repair_code.assert_not_called()
             return report, analyst.return_value.analyze_paper.call_count
@@ -105,8 +109,8 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(report["specification_review"], "blocked")
 
     def test_fake_anchor_retried_before_review(self):
-        bad = copy.deepcopy(SPECS)
-        bad["facts"][0]["source"]["page"] = 1
-        report, calls = self.run_mocked([REVIEW], specs=[bad, SPECS])
+        bad = copy.deepcopy(ANCHORED_SPECS)
+        bad["facts"][0]["source_ids"] = ["P999-S001"]
+        report, calls = self.run_mocked([REVIEW], specs=[bad, ANCHORED_SPECS])
         self.assertEqual(calls, 2)
         self.assertEqual(report["specification_attempts"][0]["status"], "invalid_source_contract")

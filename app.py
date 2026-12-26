@@ -24,6 +24,7 @@ st.set_page_config(
 
 # Re-import after setting page config
 from pipeline.orchestrator import ResearchToCodeOrchestrator
+from pipeline.source_contract import parse_image_pages
 import config
 
 # Inject Custom CSS for dark-mode glassmorphism and modern font styling
@@ -204,6 +205,7 @@ with col_left:
     
     # File Uploader
     uploaded_file = st.file_uploader("Upload Scientific Paper (PDF)", type=["pdf"])
+    visual_pages = st.text_input("Optional PDF image pages", placeholder="e.g. 3, 7", help="Leave blank for text-only extraction. Render up to three explicit PDF pages when diagrams or formulas need visual inspection.")
     
     # Default blueprint button
     use_default = st.checkbox("Or use default blueprint PDF for testing", value=False)
@@ -214,7 +216,7 @@ with col_left:
     st.markdown("### 🤖 Active Agent Topology")
     
     stages = [
-        ("PDF Ingestion", "📄 Ingests and renders math/layout"),
+        ("PDF Ingestion", "📄 Extracts and indexes text; optional page images"),
         ("Research Analyst", "🔍 Extracts source-grounded specifications"),
         ("Specification Reviewer", "🔎 Reviews facts against paper evidence"),
         ("Software Architect", "📐 Creates structure using RAG"),
@@ -268,7 +270,7 @@ with col_right:
                     # Initialize orchestrator with callback
                     orch = ResearchToCodeOrchestrator(log_callback=ui_log_callback)
                     # Run end-to-end
-                    result = orch.run(target_path)
+                    result = orch.run(target_path, image_pages=parse_image_pages(visual_pages))
                     st.session_state.pipeline_result = result
                     st.session_state.current_stage = "Done"
                     st.warning("Candidate generated. Runtime and mathematical correctness are unverified.")

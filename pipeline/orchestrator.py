@@ -9,7 +9,7 @@ from uuid import uuid4
 from config import OUTPUT_DIR, get_model_name
 from pipeline.contracts import StageError
 from pipeline.source_contract import (
-    format_pages, validate_grounded_specs, validate_review, bind_research_contract,
+    format_pages, source_index, validate_grounded_specs, validate_review, bind_research_contract,
 )
 from pipeline.pdf_ingestion import PDFIngestion
 from pipeline.agents import (
@@ -57,7 +57,7 @@ class ResearchToCodeOrchestrator:
         else:
             print(f"[{agent}] {msg}")
 
-    def run(self, pdf_path: str | Path) -> PipelineState:
+    def run(self, pdf_path: str | Path, *, image_pages=None) -> PipelineState:
         state = PipelineState()
         pdf_path = Path(pdf_path)
         state.filename = pdf_path.name
@@ -85,30 +85,37 @@ class ResearchToCodeOrchestrator:
             self._log(stage, f"Reading {pdf_path.name}...")
             report["source_sha256"] = _sha256(pdf_path)
             with PDFIngestion(pdf_path) as pdf:
-                payload = pdf.get_ingestion_payload(max_pages=3)
+                payload = pdf.get_ingestion_payload(max_pages=0, image_pages=image_pages)
             pages, images = payload["pages"], payload["page_images"]
+            numbers = payload["image_pages"]
             paper_text = format_pages(pages)
+            index = source_index(pages)
+            save("source-index.json", index)
             report.update({
                 "paper_pages": payload["page_count"],
                 "text_pages_supplied": len(pages),
                 "pages_without_extractable_text": [i for i, p in enumerate(pages, 1) if not p.strip()],
                 "text_characters_supplied": len(paper_text),
                 "rendered_pages_supplied": len(images),
-                "rendered_pdf_pages": list(range(1, len(images) + 1)),
+                "rendered_pdf_pages": numbers,
+                "source_segments": len(index),
+                "input_mode": "text_and_selected_images" if numbers else "text_only",
+                "source_contract_version": "source_ids_v1",
             })
+            self._log("PDF Ingestion", f"Indexed {len(index)} source segments across {len(pages)} pages; rendered {len(images)} selected pages.")
             # At most one re-extraction with feedback; no automatic code repair.
             feedback = None
             report["specification_review"] = "in_progress"
             for attempt in (1, 2):
                 stage = "Research Analyst"
                 self._log(stage, f"Extracting source-grounded specifications (attempt {attempt}/2)...")
-                specs = self.analyst.analyze_paper(pages, images, feedback=feedback)
+                specs = self.analyst.analyze_paper(pages, images, feedback=feedback, image_pages=numbers)
                 save(f"specs-attempt-{attempt}.json", specs)
                 record = {"attempt": attempt}
                 report["specification_attempts"].append(record)
                 stage = "Research Grounding"
                 try:
-                    validate_grounded_specs(specs, pages)
+                    specs = validate_grounded_specs(specs, pages, require_source_ids=True)
                 except StageError as exc:
                     record["status"] = "invalid_source_contract"
                     record["error"] = str(exc)
@@ -117,7 +124,7 @@ class ResearchToCodeOrchestrator:
                     record["grounded_fact_count"] = len(specs["facts"])
                     stage = "Specification Reviewer"
                     self._log(stage, f"Reviewing {len(specs['facts'])} source-grounded facts against the paper...")
-                    review = validate_review(self.reviewer.review(specs, pages, images), specs, pages)
+                    review = validate_review(self.reviewer.review(specs, pages, images, image_pages=numbers), specs, pages, require_source_ids=True)
                     save(f"review-attempt-{attempt}.json", review)
                     record["status"] = review["status"]
                     if review["status"] == "model_review_accepted":

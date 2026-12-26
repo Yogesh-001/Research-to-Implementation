@@ -7,6 +7,7 @@ Example:
 """
 
 import sys
+import argparse
 import os
 from pathlib import Path
 from dotenv import load_dotenv
@@ -16,19 +17,22 @@ os.environ["PYTHONIOENCODING"] = "utf-8"
 sys.stdout.reconfigure(encoding='utf-8')
 
 from pipeline.orchestrator import ResearchToCodeOrchestrator
+from pipeline.source_contract import parse_image_pages
 
 def main():
     load_dotenv()
     
-    if len(sys.argv) < 2:
-        print("Error: Missing PDF file path.")
-        print("Usage: python main.py <path-to-paper.pdf>")
-        sys.exit(1)
-
-    pdf_path = Path(sys.argv[1])
-    if not pdf_path.exists():
-        print(f"Error: File '{pdf_path}' does not exist.")
-        sys.exit(1)
+    parser = argparse.ArgumentParser(description="Generate an unverified implementation candidate from a research PDF.")
+    parser.add_argument("pdf_path")
+    parser.add_argument("--image-pages", default="", help="Optional comma-separated PDF pages to render (maximum 3); default text-only.")
+    args = parser.parse_args()
+    try:
+        image_pages = parse_image_pages(args.image_pages)
+    except ValueError as exc:
+        parser.error(str(exc))
+    pdf_path = Path(args.pdf_path)
+    if not pdf_path.is_file():
+        parser.error(f"PDF file '{pdf_path}' does not exist.")
 
     # CLI callback function
     def log_callback(agent: str, msg: str):
@@ -36,7 +40,7 @@ def main():
 
     try:
         orchestrator = ResearchToCodeOrchestrator(log_callback=log_callback)
-        state = orchestrator.run(pdf_path)
+        state = orchestrator.run(pdf_path, image_pages=image_pages)
         
         print("\n" + "=" * 60)
         print("  Pipeline Execution Summary")
