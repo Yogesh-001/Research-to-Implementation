@@ -2,6 +2,22 @@
 
 A research-paper-to-PyTorch candidate generation pipeline, originally created for the Microsoft Build AI Hackathon. V2 is being developed on the `research-to-implementation-v2` branch.
 
+## Observed V2 result: RMSNorm case study
+
+On one generated implementation of the 2019 RMSNorm paper, an independent
+nine-check CPU benchmark passed **6/9 before evidence-driven repair and 9/9
+after**. Three previously failing recurrent numerical-stability checks passed,
+with no regressions among the other six. The targeted repair preserved the
+paper-faithful normalization equations while introducing a clearly documented
+engineering epsilon default for recurrent modules. The developer ran the
+project unit suite (84/84) and manually reviewed the candidate before local
+execution; no isolated or automatic execution is claimed.
+
+[Validation and reproducibility notes](docs/v2-rmsnorm-validation.md) ·
+[Machine-readable outcome summary](docs/evidence/rmsnorm-v2-repair.json).
+One candidate and a targeted benchmark do not establish correctness across
+research papers.
+
 ## What it does today
 
 1. **PDF ingestion**: extract and index text from every PDF page using PyMuPDF. Text-only by default; optionally render up to three explicitly selected PDF pages. Documents above the 160,000-character labelled-text budget stop explicitly instead of being silently truncated.
@@ -66,4 +82,4 @@ With a saved failed targeted validation report, run `python -m pipeline.repair_c
 
 ## V2 development
 
-See [baseline findings and remaining work](docs/v2-baseline.md). See [milestone 2 source review](docs/v2-source-review.md) and [source-anchor follow-up](docs/v2-source-anchors.md). See [review recovery](docs/v2-review-recovery.md) for the recovery behavior. Next steps are independent numerical verification in a genuinely isolated runtime, followed by measured repair and multi-paper evaluation.
+See [baseline findings and remaining work](docs/v2-baseline.md). See [milestone 2 source review](docs/v2-source-review.md) and [source-anchor follow-up](docs/v2-source-anchors.md). See [review recovery](docs/v2-review-recovery.md) for the recovery behavior. Next steps are a publishable reproducibility bundle, independent evaluation on additional papers, and a genuinely isolated execution backend.
