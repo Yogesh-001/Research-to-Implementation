@@ -1,6 +1,6 @@
 """
-Subprocess-based Code Execution Sandbox.
-Executes generated code in an isolated python interpreter process to verify runtime correctness.
+Legacy subprocess runner for trusted, reviewed code only.
+This is NOT a security sandbox.
 """
 
 import sys
@@ -29,16 +29,19 @@ class SandboxResult:
             return f"FAILED (exit code {self.exit_code} in {self.duration:.2f}s): {reason}"
 
 class CodeSandbox:
-    """Safe runner for python code utilizing local python process execution."""
+    """Runs explicitly trusted code with the caller's permissions. Not isolation."""
 
-    def __init__(self, work_dir: Path | None = None):
+    def __init__(self, work_dir: Path | None = None, *, allow_trusted_code=False):
         self.work_dir = work_dir
+        self.allow_trusted_code = allow_trusted_code
 
     def execute(self, code: str, timeout: float = 30.0) -> SandboxResult:
         """
         Write code to a temporary python file, run it in a subprocess,
         and measure stdout, stderr, and execution time.
         """
+        if not self.allow_trusted_code:
+            raise PermissionError("Subprocess execution is disabled for untrusted code.")
         # Create temp file in work_dir or system default
         dir_path = str(self.work_dir) if self.work_dir else None
         

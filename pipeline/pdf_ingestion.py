@@ -4,7 +4,7 @@ Provides the input data payload for the Research Analyst agent.
 """
 
 import base64
-import fitz  # PyMuPDF
+import pymupdf as fitz
 from pathlib import Path
 from typing import List, Dict, Any
 

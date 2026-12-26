@@ -3,9 +3,9 @@ Node 1: Research Analyst Agent.
 Ingests paper text and page images (via vision) and extracts structured JSON architectural specifications.
 """
 
-import json
 from typing import List, Dict, Any
 from config import get_openai_client, get_model_name
+from pipeline.contracts import json_object, require_specs, request_error
 
 class ResearchAnalystAgent:
     """Vision-powered researcher that translates research papers into structured specifications."""
@@ -21,7 +21,7 @@ class ResearchAnalystAgent:
         system_prompt = (
             "You are an expert Machine Learning Research Analyst. "
             "Your job is to read and analyze AI research papers (including text and mathematical equations in diagrams) "
-            "and extract a complete, structured specification of the neural network architecture.\n\n"
+            "and extract a structured specification of the neural network architecture. Distinguish explicit paper details from assumptions; do not invent missing equations or hyperparameters.\n\n"
             "You must respond ONLY with a JSON object containing:\n"
             "{\n"
             "  \"model_name\": \"Name of the model/architecture\",\n"
@@ -73,14 +73,6 @@ class ResearchAnalystAgent:
             )
             
             raw_content = response.choices[0].message.content
-            return json.loads(raw_content)
-        except Exception as e:
-            # Fallback simple dictionary in case of network or schema error
-            return {
-                "model_name": "Extracted Model",
-                "summary": f"Failed to extract fully: {e}",
-                "mathematical_formulations": [],
-                "architectural_components": [],
-                "dimension_flow": "Unknown",
-                "hyperparameters": {}
-            }
+        except Exception as exc:
+            raise request_error("Research Analyst", exc) from None
+        return require_specs(json_object(raw_content, "Research Analyst"))

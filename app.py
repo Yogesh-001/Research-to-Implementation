@@ -6,6 +6,9 @@ Run:
 """
 
 import time
+import os
+from html import escape
+from uuid import uuid4
 import json
 import streamlit as st
 from pathlib import Path
@@ -106,7 +109,6 @@ st.markdown(
     }
     </style>
     """,
-    unsafe_allow_stdio=True,
     unsafe_allow_html=True
 )
 
@@ -136,7 +138,7 @@ def render_logs_html() -> str:
         color = "#f43f5e" if "error" in log["message"].lower() or "failed" in log["message"].lower() else (
             "#10b981" if "success" in log["message"].lower() or "passed" in log["message"].lower() else "#38bdf8"
         )
-        html += f'<div style="margin-bottom: 0.4rem;"><span style="color: #64748b;">[{log["time"]}]</span> <strong style="color: {color};">[{log["agent"]}]</strong> <span style="color: #e2e8f0;">{log["message"]}</span></div>'
+        html += f'<div style="margin-bottom: 0.4rem;"><span style="color: #64748b;">[{log["time"]}]</span> <strong style="color: {color};">[{escape(log["agent"])}]</strong> <span style="color: #e2e8f0;">{escape(log["message"])}</span></div>'
     html += '</div>'
     return html
 
@@ -177,8 +179,7 @@ with st.sidebar:
         if openai_model: os.environ["OPENAI_MODEL"] = openai_model
 
     st.markdown("---")
-    st.subheader("🔄 Healing Configuration")
-    max_retries = st.slider("Max Healing Retries", min_value=1, max_value=5, value=3)
+    st.info("V2: static checks only. Generated code is not independently verified or executed.")
 
 # ------------------------------------------------------------------
 # Main UI Layout
@@ -205,7 +206,7 @@ with col_left:
     uploaded_file = st.file_uploader("Upload Scientific Paper (PDF)", type=["pdf"])
     
     # Default blueprint button
-    use_default = st.checkbox("Or use default blueprint PDF for testing", value=True)
+    use_default = st.checkbox("Or use default blueprint PDF for testing", value=False)
     
     # Run Button
     run_btn = st.button("Translate Paper to Code ⚡", type="primary", disabled=st.session_state.pipeline_active)
@@ -217,7 +218,7 @@ with col_left:
         ("Research Analyst", "🔍 Vision-analyzes specs into JSON"),
         ("Software Architect", "📐 Creates structure using RAG"),
         ("Code Engineer", "💻 Generates complete PyTorch code"),
-        ("Validation Critic", "🛡️ Run sandbox validation & repair")
+        ("Validation Critic", "🛡️ Check structure without execution")
     ]
     
     for name, desc in stages:
@@ -250,7 +251,7 @@ with col_right:
         
         target_path = None
         if uploaded_file:
-            temp_path = Path("output") / uploaded_file.name
+            temp_path = config.OUTPUT_DIR / f"upload-{uuid4().hex}.pdf"
             with open(temp_path, "wb") as f:
                 f.write(uploaded_file.getbuffer())
             target_path = temp_path
@@ -266,10 +267,10 @@ with col_right:
                     # Initialize orchestrator with callback
                     orch = ResearchToCodeOrchestrator(log_callback=ui_log_callback)
                     # Run end-to-end
-                    result = orch.run(target_path, max_healing_retries=max_retries)
+                    result = orch.run(target_path)
                     st.session_state.pipeline_result = result
                     st.session_state.current_stage = "Done"
-                    st.success("Pipeline executed successfully!")
+                    st.warning("Candidate generated. Runtime and mathematical correctness are unverified.")
                 except Exception as e:
                     st.error(f"Pipeline crashed: {e}")
                     st.session_state.current_stage = "Failed"
@@ -284,16 +285,16 @@ with col_right:
             "💻 Generated PyTorch Code",
             "📐 Architectural Blueprint",
             "🔍 Research Analyst Specs",
-            "🛡️ Sandbox Validation History"
+            "🛡️ Verification Status"
         ])
         
         with tab_code:
             st.code(res.final_code, language="python")
             
             # Download button
-            filename = res.output_path.name if res.output_path else "model.py"
+            filename = res.output_path.name if res.output_path else "implementation.py.txt"
             st.download_button(
-                label="Download Generated PyTorch Module (.py) 📥",
+                label="Download Unverified Candidate (.py.txt) 📥",
                 data=res.final_code,
                 file_name=filename,
                 mime="text/x-python"
@@ -306,16 +307,8 @@ with col_right:
             st.json(res.specs)
             
         with tab_validation:
-            st.markdown(f"**Overall Status**: {'✅ PASSED' if res.success else '❌ FAILED'}")
-            st.markdown(f"**Retries Used**: {res.retries_used}")
-            for idx, hist in enumerate(res.validation_history):
-                with st.expander(f"Attempt {idx + 1} - Exit Code: {hist['exit_code']}"):
-                    st.markdown(f"**Execution duration**: {hist['duration']:.2f} seconds")
-                    st.markdown("**Error Analysis Summary:**")
-                    st.write(hist["error_analysis"])
-                    if hist["stdout"]:
-                        st.markdown("**Stdout output:**")
-                        st.code(hist["stdout"])
-                    if hist["stderr"]:
-                        st.markdown("**Stderr output:**")
-                        st.code(hist["stderr"])
+            st.markdown(f"**Overall Status**: {res.status}")
+            st.warning("No generated code was executed. Independent numerical and runtime checks are pending.")
+            st.json(res.validation_history)
+            if res.report_path:
+                st.download_button("Download verification report", res.report_path.read_text(encoding="utf-8"), file_name="report.json", mime="application/json")

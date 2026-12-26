@@ -4,3 +4,6 @@ __pycache__/
 orchestrator_knowledge_db/
 output/
 .gemini/
+.venv/
+venv/
+.pytest_cache/

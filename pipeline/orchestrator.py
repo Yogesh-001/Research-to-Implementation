@@ -1,136 +1,90 @@
-"""
-Pipeline Orchestrator.
-Maintains state, coordinates the sequential pipeline, handles the self-healing loops,
-and invokes callbacks for real-time progress monitoring.
-"""
+"""Paper-to-implementation generation with explicit verification status."""
 
-import os
+import json
 from pathlib import Path
-from typing import Callable, Dict, Any, Tuple
-from config import OUTPUT_DIR
+from typing import Callable
+from uuid import uuid4
 
+from config import OUTPUT_DIR, get_model_name
+from pipeline.contracts import StageError, require_specs, require_blueprint
 from pipeline.pdf_ingestion import PDFIngestion
-from pipeline.agents.research_analyst import ResearchAnalystAgent
-from pipeline.agents.software_architect import SoftwareArchitectAgent
-from pipeline.agents.code_engineer import CodeEngineerAgent
-from pipeline.agents.validation_critic import ValidationCriticAgent
+from pipeline.agents import (
+    ResearchAnalystAgent, SoftwareArchitectAgent, CodeEngineerAgent,
+    ValidationCriticAgent,
+)
+
 
 class PipelineState:
-    """Tracks the state and output of the orchestrator run."""
     def __init__(self):
-        self.filename: str = ""
-        self.specs: Dict[str, Any] = {}
-        self.blueprint: Dict[str, Any] = {}
-        self.generated_code: str = ""
-        self.final_code: str = ""
-        self.validation_history: list = []
-        self.success: bool = False
-        self.retries_used: int = 0
-        self.output_path: Path | None = None
+        self.filename = ""
+        self.specs = {}
+        self.blueprint = {}
+        self.generated_code = ""
+        self.final_code = ""
+        self.validation_history = []
+        self.success = False  # Reserved for independent verification.
+        self.status = "pending"
+        self.retries_used = 0
+        self.output_path = None
+        self.report_path = None
+
 
 class ResearchToCodeOrchestrator:
-    """Manages the execution flow and self-healing loop of the multi-agent pipeline."""
-
     def __init__(self, log_callback: Callable[[str, str], None] | None = None):
-        """
-        log_callback: Optional function(agent_name, message) to print/stream logs.
-        """
         self.log_callback = log_callback
-        
-        # Initialize agents
         self.analyst = ResearchAnalystAgent()
         self.architect = SoftwareArchitectAgent()
         self.engineer = CodeEngineerAgent()
         self.critic = ValidationCriticAgent()
 
-    def _log(self, agent: str, msg: str):
+    def _log(self, agent, msg):
         if self.log_callback:
             self.log_callback(agent, msg)
         else:
             print(f"[{agent}] {msg}")
 
-    def run(self, pdf_path: str | Path, max_healing_retries: int = 3) -> PipelineState:
-        """
-        Runs the full pipeline end-to-end on the given PDF paper.
-        """
+    def run(self, pdf_path: str | Path) -> PipelineState:
         state = PipelineState()
         pdf_path = Path(pdf_path)
         state.filename = pdf_path.name
-        
-        self._log("System", f"Starting translation pipeline for {pdf_path.name}...")
-
-        # Step 1: PDF Ingestion
-        self._log("PDF Ingestion", "Opening PDF and extracting contents...")
-        try:
-            with PDFIngestion(pdf_path) as pdf:
-                payload = pdf.get_ingestion_payload(max_pages=3)
-            self._log("PDF Ingestion", f"Successfully extracted text ({len(payload['text'])} chars) and rendered {len(payload['page_images'])} pages.")
-        except Exception as e:
-            self._log("PDF Ingestion", f"CRITICAL ERROR: Ingestion failed: {e}")
-            raise e
-
-        # Step 2: Research Analyst
-        self._log("Research Analyst", "Analyzing architecture and equations (including visual specs)...")
-        state.specs = self.analyst.analyze_paper(payload["text"], payload["page_images"])
-        model_name = state.specs.get("model_name", "model").replace(" ", "_").lower()
-        self._log("Research Analyst", f"Done. Extracted specifications for model: '{state.specs.get('model_name')}'")
-
-        # Step 3: Software Architect
-        self._log("Software Architect", "Designing code blueprint using specifications and RAG patterns...")
-        state.blueprint = self.architect.design_blueprint(state.specs)
-        self._log("Software Architect", f"Done. Designed structural blueprint with {len(state.blueprint.get('classes', []))} class specifications.")
-
-        # Step 4: Code Engineer (Initial Generation)
-        self._log("Code Engineer", "Generating full PyTorch implementation...")
-        code = self.engineer.generate_code(state.blueprint)
-        state.generated_code = code
-        state.final_code = code
-        self._log("Code Engineer", "Initial codebase generated successfully. Ready for validation.")
-
-        # Step 5: Self-Healing Validation Loop
-        for attempt in range(max_healing_retries + 1):
-            self._log("Validation Critic", f"Validation attempt {attempt + 1} starting in sandbox...")
-            validation = self.critic.validate_code(state.final_code)
-            
-            # Record history
-            state.validation_history.append({
-                "attempt": attempt,
-                "success": validation["success"],
-                "exit_code": validation["exit_code"],
-                "duration": validation["duration"],
-                "stdout": validation["stdout"],
-                "stderr": validation["stderr"],
-                "error_analysis": validation["error_analysis"]
-            })
-
-            if validation["success"]:
-                self._log("Validation Critic", "PASSED! Execution test completed successfully.")
-                state.success = True
-                state.retries_used = attempt
-                break
-            
-            self._log("Validation Critic", f"FAILED! Error analyzed:\n{validation['error_analysis']}")
-            
-            # If we're out of retries, stop here
-            if attempt == max_healing_retries:
-                self._log("System", "Maximum self-healing retries reached. Validation failed.")
-                state.success = False
-                state.retries_used = max_healing_retries
-                break
-
-            # Attempt self-healing
-            self._log("Code Engineer", "Attempting self-repair based on Critic's analysis...")
-            state.final_code = self.engineer.repair_code(state.final_code, validation["error_analysis"])
-            self._log("Code Engineer", "Repaired code generated. Submitting for re-validation.")
-
-        # Step 6: Save Output
-        out_filename = f"{model_name}.py"
-        out_path = OUTPUT_DIR / out_filename
-        
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write(state.final_code)
-            
-        state.output_path = out_path
-        self._log("System", f"Orchestrator run complete. Code saved to {out_path}")
-        
+        self._log("PDF Ingestion", f"Reading {pdf_path.name}...")
+        with PDFIngestion(pdf_path) as pdf:
+            payload = pdf.get_ingestion_payload(max_pages=3)
+        self._log("Research Analyst", "Extracting paper specifications...")
+        state.specs = require_specs(self.analyst.analyze_paper(payload["text"], payload["page_images"]))
+        self._log("Software Architect", "Designing blueprint with retrieved reference patterns...")
+        state.blueprint = require_blueprint(self.architect.design_blueprint(state.specs))
+        self._log("Code Engineer", "Generating PyTorch candidate...")
+        state.generated_code = self.engineer.generate_code(state.blueprint)
+        state.final_code = state.generated_code
+        self._log("Validation Critic", "Checking structure without executing the candidate...")
+        result = self.critic.validate_code(state.final_code, state.blueprint)
+        state.validation_history.append(result)
+        if result["status"] != "generated_unverified":
+            raise StageError("Validation Critic", result["error_analysis"])
+        state.status = result["status"]
+        # Model-generated names must not control filesystem paths.
+        directory = OUTPUT_DIR / uuid4().hex
+        directory.mkdir(parents=True, exist_ok=False)
+        state.output_path = directory / "implementation.py.txt"
+        state.report_path = directory / "report.json"
+        state.output_path.write_text(state.final_code, encoding="utf-8")
+        for filename, value in (
+            ("specs.json", state.specs),
+            ("blueprint.json", state.blueprint),
+            ("report.json", {
+                "status": state.status,
+                "success": False,
+                "runtime_executed": False,
+                "mathematically_verified": False,
+                "source_pdf": state.filename,
+                "model": get_model_name(),
+                "paper_pages": payload["page_count"],
+                "text_characters_supplied": min(len(payload["text"]), 10000),
+                "rendered_pages_supplied": len(payload["page_images"]),
+                "static_checks": result,
+            }),
+        ):
+            (directory / filename).write_text(json.dumps(value, indent=2), encoding="utf-8")
+        self._log("System", f"Generated an unverified candidate. Artifacts: {directory}")
         return state

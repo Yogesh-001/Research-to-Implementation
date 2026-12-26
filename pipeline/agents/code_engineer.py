@@ -6,6 +6,7 @@ Generates complete, runnable PyTorch implementations from blueprints, and perfor
 import json
 from typing import Dict, Any
 from config import get_openai_client, get_model_name
+from pipeline.contracts import require_blueprint, require_code, request_error
 
 class CodeEngineerAgent:
     """Engineer that generates PyTorch code and repairs it based on compiler/critic feedback."""
@@ -19,10 +20,11 @@ class CodeEngineerAgent:
         Generate a complete PyTorch implementation file from a designed blueprint.
         Includes a self-contained execution check in the `if __name__ == '__main__':` block.
         """
+        require_blueprint(blueprint)
         system_prompt = (
             "You are an elite PyTorch Deep Learning Engineer.\n"
             "Your job is to translate a structured software architecture blueprint into complete, "
-            "production-grade, runnable PyTorch code.\n\n"
+            "runnable PyTorch candidate code.\n\n"
             "Rules for code generation:\n"
             "1. Output ONLY runnable Python code. No markdown fences (do not wrap in ```python or ```). No explanations outside the code.\n"
             "2. Make the file fully self-contained. Include all required imports.\n"
@@ -55,9 +57,9 @@ class CodeEngineerAgent:
                 code = code[3:]
             if code.endswith("```"):
                 code = code[:-3]
-            return code.strip()
-        except Exception as e:
-            return f"# Error generating code: {e}"
+        except Exception as exc:
+            raise request_error("Code Engineer", exc) from None
+        return require_code(code.strip(), blueprint)
 
     def repair_code(self, original_code: str, error_feedback: str) -> str:
         """
@@ -96,6 +98,6 @@ class CodeEngineerAgent:
                 code = code[3:]
             if code.endswith("```"):
                 code = code[:-3]
-            return code.strip()
-        except Exception as e:
-            return f"# Error repairing code: {e}\n\n{original_code}"
+        except Exception as exc:
+            raise request_error("Code Engineer repair", exc) from None
+        return require_code(code.strip())

@@ -47,23 +47,21 @@ def main():
         # In python on windows, we can just print standard text or colored text
         print(f"{color}[{agent}]{reset} {msg}")
 
-    orchestrator = ResearchToCodeOrchestrator(log_callback=log_callback)
-    
     try:
-        state = orchestrator.run(pdf_path, max_healing_retries=3)
+        orchestrator = ResearchToCodeOrchestrator(log_callback=log_callback)
+        state = orchestrator.run(pdf_path)
         
         print("\n" + "=" * 60)
         print("  Pipeline Execution Summary")
         print("=" * 60)
         print(f"  Model Name:         {state.specs.get('model_name', 'Unknown')}")
-        print(f"  Success:            {'PASSED' if state.success else 'FAILED'}")
-        print(f"  Retries Used:       {state.retries_used}")
+        print(f"  Status:             {state.status}")
+        print("  Runtime/Math:       NOT VERIFIED")
         if state.output_path:
             print(f"  Generated Code:     {state.output_path.resolve()}")
         print("=" * 60)
         
-        if not state.success:
-            sys.exit(2)
+        print(f"  Report:             {state.report_path.resolve()}")
             
     except Exception as e:
         print(f"\nCRITICAL: Pipeline crashed with unhandled exception: {e}")

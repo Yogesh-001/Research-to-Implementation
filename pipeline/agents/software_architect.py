@@ -7,6 +7,7 @@ import json
 from typing import Dict, Any, List
 from config import get_openai_client, get_model_name
 from pipeline.knowledge_base import KnowledgeBase
+from pipeline.contracts import StageError, json_object, require_specs, require_blueprint, request_error
 
 class SoftwareArchitectAgent:
     """Architect that designs class structures, constructor/forward signatures, and shape flows."""
@@ -21,6 +22,7 @@ class SoftwareArchitectAgent:
         Query ChromaDB for relevant PyTorch code patterns, and combine with specs
         to output a clean code blueprint.
         """
+        require_specs(specs)
         # Formulate query string from specs
         query_text = f"{specs.get('model_name', '')} {specs.get('summary', '')}"
         for comp in specs.get("architectural_components", [])[:2]:
@@ -31,8 +33,10 @@ class SoftwareArchitectAgent:
         try:
             self.kb.initialize() # Ensure seeded
             patterns = self.kb.query(query_text, n_results=3)
-        except Exception:
-            pass
+        except Exception as exc:
+            raise request_error("Software Architect retrieval", exc) from None
+        if not patterns:
+            raise StageError("Software Architect retrieval", "no reference patterns returned")
 
         patterns_str = ""
         for i, r in enumerate(patterns):
@@ -41,7 +45,7 @@ class SoftwareArchitectAgent:
         system_prompt = (
             "You are an expert PyTorch Software Architect.\n"
             "Your job is to take a research paper's architectural specifications and reference engineering patterns, "
-            "and design a detailed implementation blueprint for a runnable PyTorch implementation.\n\n"
+            "and design a detailed implementation blueprint for a runnable PyTorch candidate. Preserve the paper equations over retrieved patterns; identify assumptions explicitly.\n\n"
             "You must output ONLY a JSON object containing:\n"
             "{\n"
             "  \"model_name\": \"Name of the model\",\n"
@@ -84,11 +88,6 @@ class SoftwareArchitectAgent:
                 temperature=0.1
             )
             raw_content = response.choices[0].message.content
-            return json.loads(raw_content)
-        except Exception as e:
-            return {
-                "model_name": specs.get("model_name", "ErrorModel"),
-                "required_imports": ["import torch", "import torch.nn as nn"],
-                "classes": [],
-                "validation_test_harness": {}
-            }
+        except Exception as exc:
+            raise request_error("Software Architect", exc) from None
+        return require_blueprint(json_object(raw_content, "Software Architect"))
