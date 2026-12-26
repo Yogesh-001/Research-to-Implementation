@@ -52,8 +52,8 @@ environment remains the next substantive milestone.
 The resumed Helium reviewer returned supported verdicts for all 24 facts but
 raised one coverage/consistency issue: the scale-invariance analysis needed
 positive-scale qualifications, including the gradient claims. This was a
-theoretical caveat, not evidence that the original pRMSNorm rounding error
-had been fixed. The next extraction request returned HTTP 503. Pending-
+theoretical caveat, not a numerical test. The original pRMSNorm rounding
+comparison was later corrected (ceiling matches the paper). The next extraction request returned HTTP 503. Pending-
 revision recovery now preserves that completed review and does not spend
 another reviewer request on the same first extraction. Revision feedback
 includes supported IDs, rejected checks and material issues, with source IDs
