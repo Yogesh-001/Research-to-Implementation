@@ -4,15 +4,16 @@ A research-paper-to-PyTorch candidate generation pipeline, originally created fo
 
 ## What it does today
 
-1. **PDF ingestion**: extract text and render up to three page images with PyMuPDF.
-2. **Research analyst**: extract architectural specifications and equations using a vision-capable LLM.
-3. **Software architect**: retrieve PyTorch reference patterns from ChromaDB and design a structured implementation blueprint.
-4. **Code engineer**: produce a candidate PyTorch implementation.
-5. **Static critic**: reject malformed or incomplete stage outputs and check that the candidate contains the required classes and compiles as Python, without running it.
+1. **PDF ingestion**: extract text from every PDF page and render up to the first three page images with PyMuPDF. Documents above the 160,000-character labelled-text budget stop explicitly instead of being silently truncated.
+2. **Research analyst**: extract architectural specifications, equations, concrete implementation requirements, source quotes with PDF page numbers, and explicitly labelled assumptions.
+3. **Specification reviewer**: deterministically check that each exact quote exists on the claimed page, then use a separate model call to review the interpretation and missing requirements. One re-extraction is allowed after a rejected source contract or substantive review. If both attempts fail, no code is generated.
+4. **Software architect**: retrieve PyTorch reference patterns and map every source-grounded fact to implementation classes. The original reviewed facts are copied into the blueprint.
+5. **Code engineer**: produce a candidate PyTorch implementation from that blueprint and research contract.
+6. **Static critic**: check that the candidate contains required classes and compiles as Python, without running it.
 
-**Status:** `generated_unverified` means a candidate passed structural checks, not that it reproduces the paper. Generated source is never imported or executed by the V2 pipeline. Automatic repair is paused pending independent tests and a real isolated execution backend. The legacy subprocess runner is not a security sandbox.
+**Status:** `generated_unverified` means a candidate passed structural checks, not that it reproduces the paper. `model_review_accepted` is an LLM-based source review, using the configured model, not independent mathematical proof. Matching source quotes and a declared blueprint mapping do not guarantee semantic correctness. Generated source is never imported or executed by the V2 pipeline. Automatic code repair remains paused pending independent tests and a real isolated execution backend. The legacy subprocess runner is not a security sandbox.
 
-Each completed run saves `specs.json`, `blueprint.json`, `implementation.py.txt` and `report.json` under a unique directory in `output/`. The report records input coverage, model and verification status. Source is saved as text deliberately.
+Each run creates a unique directory in `output/`. Successful generation saves `specs.json`, `spec-review.json`, `blueprint.json`, `implementation.py.txt` and `report.json`. Attempt-specific extraction/review files are retained, including rejected attempts. A blocked run has a report but no candidate. The report records input coverage, PDF hash, model, review and verification status. Source is saved as text deliberately.
 
 ## Installation
 
@@ -34,7 +35,7 @@ Copy `.env.example` to `.env` and configure an OpenAI or Azure OpenAI compatible
 & ".\.venv\Scripts\python.exe" verify.py
 ```
 
-The unit tests include a pRMSNorm regression fixture, structural checks and mocked-provider integration checks (the latter require project dependencies). The component smoke test uses the bundled blueprint PDF and may download Chroma's embedding model. A component pass is not independent model validation.
+The unit tests include a pRMSNorm regression fixture, source-anchor and review-coverage checks, structural checks and mocked-provider integration checks (the latter require project dependencies). The component smoke test uses the bundled blueprint PDF and may download Chroma's embedding model. A component pass is not independent model validation.
 
 ## Generate a candidate
 
@@ -47,4 +48,4 @@ CLI exit code 0 means generation completed; inspect `report.json` for verificati
 
 ## V2 development
 
-See [baseline findings and remaining work](docs/v2-baseline.md). Next steps are source-grounded specifications with equation-level provenance and independent numerical verification in a genuinely isolated runtime; the current stage does not claim those capabilities yet.
+See [baseline findings and remaining work](docs/v2-baseline.md). See [milestone 2 source review](docs/v2-source-review.md) for current behavior and limitations. Next steps are independent numerical verification in a genuinely isolated runtime, followed by measured repair and multi-paper evaluation.

@@ -1,16 +1,20 @@
-"""Paper-to-implementation generation with explicit verification status."""
+"""Paper-to-implementation orchestration with an evidence gate and no execution."""
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
 
 from config import OUTPUT_DIR, get_model_name
-from pipeline.contracts import StageError, require_specs, require_blueprint
+from pipeline.contracts import StageError
+from pipeline.source_contract import (
+    format_pages, validate_grounded_specs, validate_review, bind_research_contract,
+)
 from pipeline.pdf_ingestion import PDFIngestion
 from pipeline.agents import (
-    ResearchAnalystAgent, SoftwareArchitectAgent, CodeEngineerAgent,
-    ValidationCriticAgent,
+    ResearchAnalystAgent, SpecificationReviewerAgent, SoftwareArchitectAgent,
+    CodeEngineerAgent, ValidationCriticAgent,
 )
 
 
@@ -18,6 +22,7 @@ class PipelineState:
     def __init__(self):
         self.filename = ""
         self.specs = {}
+        self.spec_review = {}
         self.blueprint = {}
         self.generated_code = ""
         self.final_code = ""
@@ -29,10 +34,19 @@ class PipelineState:
         self.report_path = None
 
 
+def _sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 class ResearchToCodeOrchestrator:
     def __init__(self, log_callback: Callable[[str, str], None] | None = None):
         self.log_callback = log_callback
         self.analyst = ResearchAnalystAgent()
+        self.reviewer = SpecificationReviewerAgent()
         self.architect = SoftwareArchitectAgent()
         self.engineer = CodeEngineerAgent()
         self.critic = ValidationCriticAgent()
@@ -47,44 +61,111 @@ class ResearchToCodeOrchestrator:
         state = PipelineState()
         pdf_path = Path(pdf_path)
         state.filename = pdf_path.name
-        self._log("PDF Ingestion", f"Reading {pdf_path.name}...")
-        with PDFIngestion(pdf_path) as pdf:
-            payload = pdf.get_ingestion_payload(max_pages=3)
-        self._log("Research Analyst", "Extracting paper specifications...")
-        state.specs = require_specs(self.analyst.analyze_paper(payload["text"], payload["page_images"]))
-        self._log("Software Architect", "Designing blueprint with retrieved reference patterns...")
-        state.blueprint = require_blueprint(self.architect.design_blueprint(state.specs))
-        self._log("Code Engineer", "Generating PyTorch candidate...")
-        state.generated_code = self.engineer.generate_code(state.blueprint)
-        state.final_code = state.generated_code
-        self._log("Validation Critic", "Checking structure without executing the candidate...")
-        result = self.critic.validate_code(state.final_code, state.blueprint)
-        state.validation_history.append(result)
-        if result["status"] != "generated_unverified":
-            raise StageError("Validation Critic", result["error_analysis"])
-        state.status = result["status"]
-        # Model-generated names must not control filesystem paths.
         directory = OUTPUT_DIR / uuid4().hex
         directory.mkdir(parents=True, exist_ok=False)
-        state.output_path = directory / "implementation.py.txt"
         state.report_path = directory / "report.json"
-        state.output_path.write_text(state.final_code, encoding="utf-8")
-        for filename, value in (
-            ("specs.json", state.specs),
-            ("blueprint.json", state.blueprint),
-            ("report.json", {
-                "status": state.status,
-                "success": False,
-                "runtime_executed": False,
-                "mathematically_verified": False,
-                "source_pdf": state.filename,
-                "model": get_model_name(),
+
+        def save(name, value):
+            (directory / name).write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        report = {
+            "status": "pending", "success": False, "runtime_executed": False,
+            "mathematically_verified": False, "source_pdf": state.filename,
+            "model": get_model_name(), "specification_review": "not_started",
+            "source_review_model": getattr(self.reviewer, "model", get_model_name()),
+            "specification_attempts": [],
+        }
+        # Mocked tests may supply a reviewer without a serializable model name.
+        if not isinstance(report["source_review_model"], str):
+            report["source_review_model"] = get_model_name()
+        stage = "PDF Ingestion"
+        save("report.json", report)
+        self._log("System", f"Run artifacts: {directory}")
+        try:
+            self._log(stage, f"Reading {pdf_path.name}...")
+            report["source_sha256"] = _sha256(pdf_path)
+            with PDFIngestion(pdf_path) as pdf:
+                payload = pdf.get_ingestion_payload(max_pages=3)
+            pages, images = payload["pages"], payload["page_images"]
+            paper_text = format_pages(pages)
+            report.update({
                 "paper_pages": payload["page_count"],
-                "text_characters_supplied": min(len(payload["text"]), 10000),
-                "rendered_pages_supplied": len(payload["page_images"]),
-                "static_checks": result,
-            }),
-        ):
-            (directory / filename).write_text(json.dumps(value, indent=2), encoding="utf-8")
-        self._log("System", f"Generated an unverified candidate. Artifacts: {directory}")
-        return state
+                "text_pages_supplied": len(pages),
+                "pages_without_extractable_text": [i for i, p in enumerate(pages, 1) if not p.strip()],
+                "text_characters_supplied": len(paper_text),
+                "rendered_pages_supplied": len(images),
+                "rendered_pdf_pages": list(range(1, len(images) + 1)),
+            })
+            # At most one re-extraction with feedback; no automatic code repair.
+            feedback = None
+            report["specification_review"] = "in_progress"
+            for attempt in (1, 2):
+                stage = "Research Analyst"
+                self._log(stage, f"Extracting source-grounded specifications (attempt {attempt}/2)...")
+                specs = self.analyst.analyze_paper(pages, images, feedback=feedback)
+                save(f"specs-attempt-{attempt}.json", specs)
+                record = {"attempt": attempt}
+                report["specification_attempts"].append(record)
+                stage = "Research Grounding"
+                try:
+                    validate_grounded_specs(specs, pages)
+                except StageError as exc:
+                    record["status"] = "invalid_source_contract"
+                    record["error"] = str(exc)
+                    feedback = {"error": str(exc), "prior_specs": specs}
+                else:
+                    record["grounded_fact_count"] = len(specs["facts"])
+                    stage = "Specification Reviewer"
+                    self._log(stage, f"Reviewing {len(specs['facts'])} source-grounded facts against the paper...")
+                    review = validate_review(self.reviewer.review(specs, pages, images), specs, pages)
+                    save(f"review-attempt-{attempt}.json", review)
+                    record["status"] = review["status"]
+                    if review["status"] == "model_review_accepted":
+                        state.specs = specs
+                        state.spec_review = review
+                        report["specification_review"] = review["status"]
+                        report["grounded_fact_count"] = len(specs["facts"])
+                        save("specs.json", specs)
+                        save("spec-review.json", review)
+                        save("report.json", report)
+                        break
+                    feedback = {"review": review, "prior_specs": specs}
+                save("report.json", report)
+                if attempt == 1:
+                    self._log("System", "Specification needs revision. Re-extracting once from the source.")
+            else:
+                report["specification_review"] = "blocked"
+                raise StageError("Specification Reviewer", "source grounding or model review did not accept the specification after two attempts")
+
+            self._log("Specification Reviewer", "Source/model review accepted; independent mathematical verification remains pending.")
+            stage = "Software Architect"
+            self._log(stage, "Mapping grounded facts to the PyTorch blueprint...")
+            state.blueprint = bind_research_contract(self.architect.design_blueprint(state.specs), state.specs)
+            save("blueprint.json", state.blueprint)
+            stage = "Code Engineer"
+            self._log(stage, "Generating PyTorch candidate from the grounded contract...")
+            state.generated_code = self.engineer.generate_code(state.blueprint)
+            state.final_code = state.generated_code
+            stage = "Validation Critic"
+            self._log(stage, "Checking structure without executing the candidate...")
+            result = self.critic.validate_code(state.final_code, state.blueprint)
+            state.validation_history.append(result)
+            if result["status"] != "generated_unverified":
+                raise StageError(stage, result["error_analysis"])
+            state.status = result["status"]
+            state.output_path = directory / "implementation.py.txt"
+            state.output_path.write_text(state.final_code, encoding="utf-8")
+            report["status"] = state.status
+            report["static_checks"] = result
+            save("report.json", report)
+            self._log("System", f"Generated an unverified candidate. Artifacts: {directory}")
+            return state
+        except Exception as exc:
+            report["status"] = "blocked_specification" if report["specification_review"] == "blocked" else "failed"
+            if report["specification_review"] == "in_progress":
+                report["specification_review"] = "failed"
+            report["failed_stage"] = stage
+            report["error"] = str(exc) if isinstance(exc, StageError) else type(exc).__name__
+            save("report.json", report)
+            self._log("System", f"Stopped at {stage}. See {state.report_path}")
+            raise

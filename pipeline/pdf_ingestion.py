@@ -31,16 +31,17 @@ class PDFIngestion:
             raise RuntimeError("PDF document is not open. Use with statement.")
         return len(self._doc)
 
-    def extract_text(self) -> str:
-        """Extracts plain text from all pages in the PDF document."""
-        if not self._doc:
+    def extract_pages(self) -> List[str]:
+        """Return raw extracted text in PDF order (one item per page)."""
+        if self._doc is None:
             raise RuntimeError("PDF document is not open. Use with statement.")
-        
-        full_text = []
-        for i, page in enumerate(self._doc):
-            page_text = page.get_text()
-            full_text.append(f"--- Page {i + 1} ---\n{page_text}")
-        return "\n\n".join(full_text)
+        return [page.get_text() for page in self._doc]
+
+    def extract_text(self) -> str:
+        """Return page-labelled text for legacy component checks."""
+        return "\n\n".join(
+            f"--- Page {i} ---\n{text}" for i, text in enumerate(self.extract_pages(), 1)
+        )
 
     def extract_page_images(self, max_pages: int = 3, dpi: int = 150) -> List[str]:
         """
@@ -71,8 +72,10 @@ class PDFIngestion:
         """
         Extracts both text and base64 page images and packages them into a payload.
         """
+        pages = self.extract_pages()
         return {
-            "text": self.extract_text(),
+            "pages": pages,
+            "text": "\n\n".join(f"--- Page {i} ---\n{text}" for i, text in enumerate(pages, 1)),
             "page_images": self.extract_page_images(max_pages=max_pages),
             "filename": self.pdf_path.name,
             "page_count": self.page_count

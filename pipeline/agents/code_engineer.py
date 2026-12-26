@@ -28,7 +28,7 @@ class CodeEngineerAgent:
             "Rules for code generation:\n"
             "1. Output ONLY runnable Python code. No markdown fences (do not wrap in ```python or ```). No explanations outside the code.\n"
             "2. Make the file fully self-contained. Include all required imports.\n"
-            "3. Implement ALL classes and methods detailed in the blueprint. Do not use 'pass' or placeholders.\n"
+            "3. Implement ALL classes and methods detailed in the blueprint. The attached research_contract is authoritative over blueprint paraphrases or familiar library defaults. Preserve formulas, rounding, variants, axes and specified constants. Do not use 'pass' or placeholders.\n"
             "4. Add comments and docstrings explaining mathematical operations and tensor shapes.\n"
             "5. Include a main guard block `if __name__ == '__main__':` that instantiates the main model, "
             "creates dummy input tensors with the exact dimensions specified, runs a forward pass, and prints the output shape."

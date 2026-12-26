@@ -32,20 +32,7 @@ def main():
 
     # CLI callback function
     def log_callback(agent: str, msg: str):
-        color_map = {
-            "System": "\033[94m",             # Blue
-            "PDF Ingestion": "\033[96m",      # Cyan
-            "Research Analyst": "\033[93m",   # Yellow
-            "Software Architect": "\033[95m", # Magenta
-            "Code Engineer": "\033[92m",      # Green
-            "Validation Critic": "\033[91m",   # Red
-        }
-        reset = "\033[0m"
-        color = color_map.get(agent, "")
-        
-        # Strip color coding if the console doesn't support it or if it's Windows cmd without ANSI enabled
-        # In python on windows, we can just print standard text or colored text
-        print(f"{color}[{agent}]{reset} {msg}")
+        print(f"[{agent}] {msg}")
 
     try:
         orchestrator = ResearchToCodeOrchestrator(log_callback=log_callback)
@@ -56,6 +43,8 @@ def main():
         print("=" * 60)
         print(f"  Model Name:         {state.specs.get('model_name', 'Unknown')}")
         print(f"  Status:             {state.status}")
+        print(f"  Spec review:        {state.spec_review.get('status', 'not_run')}")
+        print(f"  Grounded facts:     {len(state.specs.get('facts', []))}")
         print("  Runtime/Math:       NOT VERIFIED")
         if state.output_path:
             print(f"  Generated Code:     {state.output_path.resolve()}")

@@ -105,11 +105,12 @@ print("[5/5] Testing Agent Imports...")
 try:
     from pipeline.agents import (
         ResearchAnalystAgent,
+        SpecificationReviewerAgent,
         SoftwareArchitectAgent,
         CodeEngineerAgent,
         ValidationCriticAgent,
     )
-    print(f"  [PASS] All 4 agents imported successfully")
+    print(f"  [PASS] All 5 agents imported successfully")
     from pipeline.orchestrator import ResearchToCodeOrchestrator, PipelineState
     print(f"  [PASS] Orchestrator imported successfully")
 except Exception as e:

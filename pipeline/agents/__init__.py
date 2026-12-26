@@ -4,6 +4,7 @@ from importlib import import_module
 
 _EXPORTS = {
     "ResearchAnalystAgent": "research_analyst",
+    "SpecificationReviewerAgent": "specification_reviewer",
     "SoftwareArchitectAgent": "software_architect",
     "CodeEngineerAgent": "code_engineer",
     "ValidationCriticAgent": "validation_critic",

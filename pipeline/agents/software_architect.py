@@ -8,6 +8,7 @@ from typing import Dict, Any, List
 from config import get_openai_client, get_model_name
 from pipeline.knowledge_base import KnowledgeBase
 from pipeline.contracts import StageError, json_object, require_specs, require_blueprint, request_error
+from pipeline.source_contract import bind_research_contract
 
 class SoftwareArchitectAgent:
     """Architect that designs class structures, constructor/forward signatures, and shape flows."""
@@ -23,6 +24,8 @@ class SoftwareArchitectAgent:
         to output a clean code blueprint.
         """
         require_specs(specs)
+        if not specs.get("facts"):
+            raise StageError("Software Architect", "source-grounded facts required")
         # Formulate query string from specs
         query_text = f"{specs.get('model_name', '')} {specs.get('summary', '')}"
         for comp in specs.get("architectural_components", [])[:2]:
@@ -45,7 +48,7 @@ class SoftwareArchitectAgent:
         system_prompt = (
             "You are an expert PyTorch Software Architect.\n"
             "Your job is to take a research paper's architectural specifications and reference engineering patterns, "
-            "and design a detailed implementation blueprint for a runnable PyTorch candidate. Preserve the paper equations over retrieved patterns; identify assumptions explicitly.\n\n"
+            "and design a detailed implementation blueprint for a runnable PyTorch candidate. Preserve every source-grounded fact over retrieved patterns; identify assumptions explicitly. Do not alter rounding rules or formulas. Reference examples provide coding patterns, not research evidence.\n\n"
             "You must output ONLY a JSON object containing:\n"
             "{\n"
             "  \"model_name\": \"Name of the model\",\n"
@@ -61,6 +64,7 @@ class SoftwareArchitectAgent:
             "       \"tensor_shapes\": [\"step 1: input shape\", \"step 2: output shape\"]\n"
             "     }\n"
             "  ],\n"
+            "  \"fact_coverage\": {\"F1\": {\"classes\": [\"ClassName\"], \"implementation\": \"Exact implementation mapping\"}},\n"
             "  \"validation_test_harness\": {\n"
             "     \"description\": \"How to test the model (e.g., create random tensor and run forward)\",\n"
             "     \"dummy_input_setup\": \"Python code setting up the input tensor\",\n"
@@ -74,7 +78,7 @@ class SoftwareArchitectAgent:
             f"{json.dumps(specs, indent=2)}\n\n"
             f"Here are the reference PyTorch patterns retrieved from our local knowledge base:\n"
             f"{patterns_str}\n"
-            f"Synthesize this information into a precise blueprint. Make sure signatures are complete and cover all submodules."
+            f"Synthesize this information into a precise blueprint. Make sure signatures are complete and cover all submodules. fact_coverage must have exactly one entry per fact ID, mapped to existing classes."
         )
 
         try:
@@ -90,4 +94,4 @@ class SoftwareArchitectAgent:
             raw_content = response.choices[0].message.content
         except Exception as exc:
             raise request_error("Software Architect", exc) from None
-        return require_blueprint(json_object(raw_content, "Software Architect"))
+        return bind_research_contract(json_object(raw_content, "Software Architect"), specs)

@@ -215,7 +215,8 @@ with col_left:
     
     stages = [
         ("PDF Ingestion", "📄 Ingests and renders math/layout"),
-        ("Research Analyst", "🔍 Vision-analyzes specs into JSON"),
+        ("Research Analyst", "🔍 Extracts source-grounded specifications"),
+        ("Specification Reviewer", "🔎 Reviews facts against paper evidence"),
         ("Software Architect", "📐 Creates structure using RAG"),
         ("Code Engineer", "💻 Generates complete PyTorch code"),
         ("Validation Critic", "🛡️ Check structure without execution")
@@ -305,6 +306,8 @@ with col_right:
             
         with tab_specs:
             st.json(res.specs)
+            st.markdown("**Specification review (model-based, not independent proof)**")
+            st.json(res.spec_review)
             
         with tab_validation:
             st.markdown(f"**Overall Status**: {res.status}")
