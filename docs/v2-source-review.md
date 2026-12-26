@@ -4,10 +4,11 @@
 
 ## Motivation
 
-In the V1 pRMSNorm experiment, the wrong ceiling-based subset calculation was
-already present in the extracted specification. The code generator faithfully
-carried the mistake into the implementation; its self-generated tensor shape
-test did not detect it. See [baseline findings](v2-baseline.md).
+In the V1 pRMSNorm experiment, the ceiling-based subset calculation was
+already present in the extracted specification. Its self-generated tensor shape
+test did not distinguish rounding conventions. The original floor-based
+comparator was later corrected: ceiling matches the paper, whereas the authors'
+PyTorch code uses floor. See [baseline findings](v2-baseline.md).
 
 Milestone 1 was confirmed locally on Windows: 20/20 tests passed, all five
 component checks passed, and a real Gemini 3.8 Flash run created an explicitly
