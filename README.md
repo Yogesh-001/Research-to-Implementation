@@ -24,7 +24,7 @@ py -3.12 -m venv .venv
 & ".\.venv\Scripts\python.exe" -m pip install -r requirements.txt
 ```
 
-For PowerShell, no activation is required. The tokenizer dependency is constrained below version 1 because the V1 ChromaDB default embedding function failed with tokenizers 1.0.1. PyTorch is not required to generate and statically check code; it will be needed for future numerical execution. Install a suitable CPU/GPU build separately if needed for trusted local development.
+For PowerShell, no activation is required. The tokenizer dependency is constrained below version 1 because the V1 ChromaDB default embedding function failed with tokenizers 1.0.1. PyTorch is not required to generate and statically check code; it is needed for the separate manually opted-in numerical benchmark. Install a suitable CPU/GPU build separately if needed for trusted local development.
 
 Copy `.env.example` to `.env` and configure an OpenAI or Azure OpenAI compatible provider. For an OpenAI-compatible endpoint, set `MODEL_PROVIDER=openai`, `OPENAI_API_KEY`, `OPENAI_MODEL` and `OPENAI_BASE_URL` as appropriate. Never commit secrets; `.env` and virtual environments are ignored. The input PDF text and any explicitly selected page images are sent to your configured model provider.
 
@@ -55,6 +55,10 @@ If a run fails after successful local grounding or after a review requests a rev
 Use the same configured model, source PDF and optional image page selection. Resume checks the source hash, exact source index and extraction contract, and starts a new output directory without modifying old artifacts. If the local extraction was grounded but review was interrupted, review runs again. If a completed first review requested a revision, resume reuses its recorded findings and starts the remaining extraction attempt directly; the revised specification must still pass review. It does not resume from an accepted review or code generation checkpoint, or bypass the two-extraction-attempt limit.
 
 CLI exit code 0 means generation completed; inspect `report.json` for verification status. Use a real architecture paper for substantive testing; the bundled hackathon blueprint is a component smoke-test input, not an architecture paper.
+
+## Targeted RMSNorm benchmark (reviewed code only)
+
+See [the validation notes](docs/v2-rmsnorm-validation.md) for the paper-versus-author rounding distinction, confirmed zero-state GRU failure, commands, and limitations. The targeted benchmark requires PyTorch and explicit trust in a manually reviewed candidate; it does not execute arbitrary generated code automatically or provide isolation.
 
 ## V2 development
 
