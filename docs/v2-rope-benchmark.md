@@ -37,7 +37,24 @@ that is not a consequence of the rotation identity.
 
 ## Status
 
-Reference unit tests exist. No second-paper candidate has been generated or
-tested yet. When it is generated, inspect the source, select only the relevant
-RoPE interface, and run the named checks against it. Do not feed the oracle to
-the generating model; preserve the generated candidate before any repair.
+A resumed generation with the selected visual page produced a candidate with
+23 reviewed source-grounded facts. Its `RotaryPositionEmbedding` class exposes
+`dim`, `base`, `max_seq_len` and `position_ids`; the benchmark adapter uses
+that interface directly and does not transform the returned rotations.
+The candidate casts calculations to float32 even for float64 inputs, so
+precision and gradient agreement need testing.
+
+After manually reviewing the candidate, run from the repository root:
+
+```powershell
+python -m benchmarks.validate_rope output/RUN_ID/implementation.py.txt --trust-reviewed-candidate --report output/RUN_ID/rope-validation.json
+```
+
+The seven checks above remain unchanged. The forward comparison uses float64
+with atol=rtol=1e-7; finite-difference gradcheck uses eps=1e-6, atol=1e-5 and
+rtol=1e-3 to account for numerical perturbation error. The multi-reference
+check exercises both explicit positions and the default cache path. The
+report is tied to the candidate hash. No model calls are needed. This is
+local execution, not a sandbox; do not execute unreviewed output. The
+attention layers, full encoder and training are outside this benchmark.
+No numerical result is claimed until the candidate has been tested.
