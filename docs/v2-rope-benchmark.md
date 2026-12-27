@@ -58,3 +58,32 @@ report is tied to the candidate hash. No model calls are needed. This is
 local execution, not a sandbox; do not execute unreviewed output. The
 attention layers, full encoder and training are outside this benchmark.
 No numerical result is claimed until the candidate has been tested.
+
+## Replaying a reviewed repair
+
+The initial candidate passed 3 of 7 checks. Explicit-position reference,
+relative inner product, common shift and double-precision gradient checks
+failed. The first repair proposal addressed float64 frequency, cache and
+rotation precision, but was rejected by the method signature guard because
+it added an optional parameter to the internal cache builder.
+
+The default guard remains strict. A human reviewing a saved failed proposal
+can explicitly approve a named single-underscore helper to receive new
+optional trailing positional or keyword-only parameters. Existing parameter
+names/order, constructors, public methods and special methods stay protected.
+The exception does not permit required-parameter additions or removals.
+For example, after reviewing the saved proposal and its callers:
+
+```powershell
+python -m pipeline.repair_candidate output/RUN_ID --validation-report output/RUN_ID/rope-validation.json --reuse-attempt repair-01 --attempt-name repair-02 --allow-private-helper-extension RotaryPositionEmbedding._build_cache
+```
+
+This replays the saved model response without a provider request, verifies the
+original candidate/source and validation evidence against the previous
+attempt, applies the same bounded exact-text edits, and records the explicit
+approval and proposal digest in a new report. The previous failed attempt is
+preserved. The output is still an unverified candidate: review its diff
+before executing the unchanged independent benchmark. This does not prove
+compatibility across every dtype transition, device, attention layer, or
+training configuration.
+
