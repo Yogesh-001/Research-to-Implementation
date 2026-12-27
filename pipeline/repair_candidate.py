@@ -1,4 +1,4 @@
-"""Manually requested, one-request repair of a previously generated candidate.
+"""Manually requested one-request repair or offline replay of a saved proposal.
 
 Consumes a saved independent benchmark report tied to the original source
 digest. Proposes bounded exact-text edits to source; never executes generated
@@ -18,6 +18,7 @@ from pipeline.contracts import StageError, json_object, require_blueprint, requi
 STAGE = "Candidate Repair"
 MAX_EDITS = 12
 MAX_PATCH_CHARS = 8000
+ATTEMPT_NAME = r"repair-[0-9]{2,4}"
 
 
 def fail(reason):
@@ -91,7 +92,42 @@ def _method_signatures(code):
     return result
 
 
-def apply_repair(original, proposal, blueprint):
+def _approved_helpers(names):
+    """An exception is explicit, class-qualified and internal-only."""
+    approved = set()
+    for full_name in names:
+        if not isinstance(full_name, str) or full_name.count(".") != 1:
+            fail("private helper approval must be ClassName._method")
+        cls, name = full_name.split(".")
+        if (not cls.isidentifier() or not name.isidentifier()
+                or not name.startswith("_") or name.startswith("__")
+                or name == "_" or full_name in approved):
+            fail(f"invalid or duplicate private helper approval: {full_name}")
+        approved.add(full_name)
+    return approved
+
+
+def _optional_extension(before, after):
+    """Allow only added optional trailing positional or keyword-only parameters."""
+    if len(before) != 1 or after is None or len(after) != 1:
+        return False
+    is_async, posonly, args, vararg, kwonly, kwarg, defaults, kwdefaults = before[0]
+    new_async, new_posonly, new_args, new_vararg, new_kwonly, new_kwarg, new_defaults, new_kwdefaults = after[0]
+    extra_args = len(new_args) - len(args)
+    extra_kw = len(new_kwonly) - len(kwonly)
+    return (
+        (new_async, new_posonly, new_vararg, new_kwarg) == (is_async, posonly, vararg, kwarg)
+        and extra_args >= 0 and extra_kw >= 0 and extra_args + extra_kw > 0
+        and new_args[:len(args)] == args and new_kwonly[:len(kwonly)] == kwonly
+        and new_defaults == defaults + extra_args
+        and new_kwdefaults[:len(kwdefaults)] == kwdefaults
+        and all(new_kwdefaults[len(kwdefaults):])
+        # Appending positional parameters ahead of *args would consume old callers' varargs.
+        and not (extra_args and vararg is not None)
+    )
+
+
+def apply_repair(original, proposal, blueprint, *, allow_private_helper_extensions=()):
     """Apply only unique, nonoverlapping, bounded exact matches; no fuzzy edits."""
     edits = proposal.get("edits")
     assumptions = proposal.get("engineering_assumptions")
@@ -129,10 +165,18 @@ def apply_repair(original, proposal, blueprint):
     before, after = _method_signatures(original), _method_signatures(repaired)
     if set(before) != set(after):
         fail("repair must preserve top-level classes")
+    approved = _approved_helpers(allow_private_helper_extensions)
+    used = set()
     for class_name, methods in before.items():
         for name, signatures in methods.items():
             if after[class_name].get(name) != signatures:
-                fail(f"repair changed existing method interface: {class_name}.{name}")
+                full_name = f"{class_name}.{name}"
+                if (full_name not in approved
+                        or not _optional_extension(signatures, after[class_name].get(name))):
+                    fail(f"repair changed existing method interface: {full_name}")
+                used.add(full_name)
+    if used != approved:
+        fail("unused private helper approval: " + ", ".join(sorted(approved - used)))
     return repaired
 
 
@@ -190,9 +234,41 @@ def generate_proposal(client, model, payload):
     return raw
 
 
-def run_repair(run_dir, validation_path, attempt_name, client_factory, model):
-    if not re.fullmatch(r"repair-[0-9]{2,4}", attempt_name):
+def reuse_proposal(run_dir, reuse_attempt, original_digest, original_report, validation):
+    """Replay a saved failed attempt only against its identical candidate and evidence."""
+    if not re.fullmatch(ATTEMPT_NAME, reuse_attempt):
+        fail("reuse attempt name must be repair-NN")
+    previous = run_dir / reuse_attempt
+    meta = read_object(previous / "repair-report.json")
+    if (meta.get("status") != "repair_failed"
+            or meta.get("original_candidate_sha256") != original_digest
+            or meta.get("source_pdf_sha256") != original_report.get("source_sha256")
+            or read_object(previous / "validation-evidence.json") != validation):
+        fail("saved attempt does not match the original candidate/source and validation evidence")
+    model = meta.get("model")
+    if not isinstance(model, str) or not model.strip():
+        fail("saved attempt does not identify its proposal model")
+    try:
+        raw = (previous / "repair-response.txt").read_bytes().decode("utf-8")
+    except (OSError, UnicodeError):
+        fail("saved attempt has no readable repair response")
+    if not raw.strip():
+        fail("saved attempt has an empty repair response")
+    expected_proposal_hash = meta.get("proposal_sha256")
+    if expected_proposal_hash is not None and sha256(raw.encode("utf-8")) != expected_proposal_hash:
+        fail("saved proposal digest mismatch")
+    return raw, model
+
+
+def run_repair(run_dir, validation_path, attempt_name, client_factory, model, *,
+               reuse_attempt=None, allow_private_helper_extensions=()):
+    if not re.fullmatch(ATTEMPT_NAME, attempt_name):
         fail("attempt name must be repair-NN")
+    approved = sorted(_approved_helpers(allow_private_helper_extensions))
+    if approved and reuse_attempt is None:
+        fail("private helper approval requires replay of a saved attempt")
+    if reuse_attempt == attempt_name:
+        fail("reuse and new attempt names must differ")
     candidate_path = run_dir / "implementation.py.txt"
     original_report = read_object(run_dir / "report.json")
     if (original_report.get("status") != "generated_unverified"
@@ -209,6 +285,9 @@ def run_repair(run_dir, validation_path, attempt_name, client_factory, model):
     validation = read_object(validation_path)
     checks = validated_evidence(validation, candidate_path.name, digest)
     contract = compact_contract(blueprint)
+    saved_raw = None
+    if reuse_attempt is not None:
+        saved_raw, model = reuse_proposal(run_dir, reuse_attempt, digest, original_report, validation)
     directory = run_dir / attempt_name
     try:
         directory.mkdir(exist_ok=False)
@@ -219,19 +298,24 @@ def run_repair(run_dir, validation_path, attempt_name, client_factory, model):
                 "validation_report": validation_path.name,
                 "original_checks": {"passed": validation["passed"], "total": validation["total"]},
                 "failed_checks": [c["name"] for c in checks if not c["passed"]],
-                "model": model, "executed": False, "mathematically_verified": False}
+                "model": model, "executed": False, "mathematically_verified": False,
+                "proposal_origin": "saved_attempt" if reuse_attempt else "provider_request",
+                "reused_attempt": reuse_attempt,
+                "allowed_private_helper_extensions": approved}
     def save():
         (directory / "repair-report.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     save()
     (directory / "validation-evidence.json").write_text(json.dumps(validation, indent=2), encoding="utf-8")
     try:
-        raw = generate_proposal(client_factory(), model, {
+        raw = saved_raw if saved_raw is not None else generate_proposal(client_factory(), model, {
             "original_code": original, "approved_research_contract": contract,
             "validation": {"passed": validation["passed"], "total": validation["total"], "checks": checks},
         })
-        (directory / "repair-response.txt").write_text(raw, encoding="utf-8")
+        (directory / "repair-response.txt").write_bytes(raw.encode("utf-8"))
         proposal = json_object(raw, STAGE)
-        repaired = apply_repair(original, proposal, blueprint)
+        metadata["proposal_sha256"] = sha256(raw.encode("utf-8"))
+        repaired = apply_repair(original, proposal, blueprint,
+                                allow_private_helper_extensions=approved)
         repaired_bytes = repaired.encode("utf-8")
         (directory / "implementation.py.txt").write_bytes(repaired_bytes)
         diff = "".join(difflib.unified_diff(original.splitlines(keepends=True),
@@ -259,12 +343,22 @@ def main():
                         help="Existing independent report; default RUN_DIR/targeted-validation.json")
     parser.add_argument("--attempt-name", default="repair-01",
                         help="New repair directory name (repair-NN); no automatic retries")
+    parser.add_argument("--reuse-attempt",
+                        help="Replay a saved failed repair response from this run; no API request")
+    parser.add_argument("--allow-private-helper-extension", action="append", default=[],
+                        metavar="ClassName._method",
+                        help="Approve an optional parameter extension of a named private helper on replay")
     args = parser.parse_args()
-    from config import get_model_name, get_openai_client
+    if args.reuse_attempt is None:
+        from config import get_model_name, get_openai_client
+        model = get_model_name()
+        client_factory = lambda: get_openai_client().with_options(max_retries=0, timeout=180)
+    else:
+        model, client_factory = None, None
     try:
         result = run_repair(args.run_dir, args.validation_report or args.run_dir / "targeted-validation.json",
-                            args.attempt_name, lambda: get_openai_client().with_options(max_retries=0, timeout=180),
-                            get_model_name())
+                            args.attempt_name, client_factory, model, reuse_attempt=args.reuse_attempt,
+                            allow_private_helper_extensions=args.allow_private_helper_extension)
     except StageError as exc:
         parser.exit(1, f"Repair stopped: {exc}\n")
     print(f"Repaired candidate (UNVERIFIED): {result / 'implementation.py.txt'}")
@@ -275,3 +369,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
