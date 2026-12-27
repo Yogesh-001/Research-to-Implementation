@@ -4,7 +4,7 @@
   "paper": {
     "title": "Root Mean Square Layer Normalization",
     "url": "https://arxiv.org/abs/1910.07467v1",
-    "pdf_sha256": "a38ab771022fc10525d2b6b23de40307b2bf463f5219da6a0ba1c41225f"
+    "pdf_sha256": "a38ab771022fc10525d2b6b23de40307b2ca7b2bf463f5219da6a0ba1c41225f"
   },
   "environment": {
     "platform": "Windows",
