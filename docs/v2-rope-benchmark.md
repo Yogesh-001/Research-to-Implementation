@@ -41,8 +41,7 @@ A resumed generation with the selected visual page produced a candidate with
 23 reviewed source-grounded facts. Its `RotaryPositionEmbedding` class exposes
 `dim`, `base`, `max_seq_len` and `position_ids`; the benchmark adapter uses
 that interface directly and does not transform the returned rotations.
-The candidate casts calculations to float32 even for float64 inputs, so
-precision and gradient agreement need testing.
+The initial candidate cast calculations to float32 even for float64 inputs.
 
 After manually reviewing the candidate, run from the repository root:
 
@@ -57,7 +56,6 @@ check exercises both explicit positions and the default cache path. The
 report is tied to the candidate hash. No model calls are needed. This is
 local execution, not a sandbox; do not execute unreviewed output. The
 attention layers, full encoder and training are outside this benchmark.
-No numerical result is claimed until the candidate has been tested.
 
 ## Replaying a reviewed repair
 
@@ -86,4 +84,27 @@ preserved. The output is still an unverified candidate: review its diff
 before executing the unchanged independent benchmark. This does not prove
 compatibility across every dtype transition, device, attention layer, or
 training configuration.
+
+## Recorded result
+
+The same seven checks, on PyTorch 2.16.0+cpu, passed 3/7 before repair and
+7/7 afterward. All four previously failing checks passed, and all three
+previously passing checks continued to pass. The repaired multi-reference
+comparison recorded a maximum absolute error of approximately 2.89e-14
+across the tested dimensions and positions. The finite-difference gradient
+check also passed.
+
+[Result summary and candidate hashes](evidence/rope-v2-repair.json).
+
+To preserve the exact reviewed local evidence:
+
+```powershell
+python -m benchmarks.package_rope_case output/RUN_ID --paper output/roformer-v1.pdf --repair repair-02
+```
+
+Review the resulting `examples/rope-repair` directory before committing it.
+The package contains the original/repaired code, validation reports, repair
+diff and reports, and a hash manifest; it excludes the source PDF and raw
+provider responses. These results are reported from the local trusted CPU
+execution, not independent authentication or full RoFormer reproduction.
 
