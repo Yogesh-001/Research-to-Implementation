@@ -1,0 +1,20 @@
+{
+  "status": "repair_failed",
+  "original_candidate_sha256": "8f84064a7cb07d70b509d7f81e904cdf6bed6e3088e5c7e6fe326bfdfbc6d66f",
+  "source_pdf_sha256": "2987844c31e154ee10c2e59b64b0ba2f793447bc0c6eeeb2bf435141ed0b69db",
+  "validation_report": "rope-validation.json",
+  "original_checks": {
+    "passed": 3,
+    "total": 7
+  },
+  "failed_checks": [
+    "rope_multi_reference",
+    "rope_relative_inner_product",
+    "rope_shared_position_shift",
+    "rope_input_gradient"
+  ],
+  "model": "gemini-helium",
+  "executed": false,
+  "mathematically_verified": false,
+  "error": "Candidate Repair: repair changed existing method interface: RotaryPositionEmbedding._build_cache"
+}

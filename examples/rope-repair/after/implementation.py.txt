@@ -1,0 +1,798 @@
+import math
+from typing import Optional, Literal
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+class RotaryPositionEmbedding(nn.Module):
+    """Rotary Position Embedding (RoPE) from Su et al. (RoFormer, 2021).
+
+    Partitions an even-dimensional feature space R^d into d/2 consecutive 2D
+    subspaces (interleaved pairs (x_{2j}, x_{2j+1})) and rotates each pair at
+    position m by angle m * theta_j, where:
+        theta_j = base ** (-2 * j / d),  j in {0, 1, ..., d/2 - 1}
+    (equivalently 1-indexed theta_i = 10000 ** (-2 * (i - 1) / d) for
+    i in {1, ..., d/2}, matching eq. (15) and the frequency set in eq. (35)
+    and Appendix C).
+
+    Rotation is implemented via the sparse element-wise formulation in
+    Appendix B eq. (34):
+        R^d_{Theta, m} x = x * cos_m + x_rot * sin_m
+    with corrected final pair sign-swap (-x_{d}, x_{d-1}) matching eq. (15).
+
+    Because R^d_{Theta, m} is block-diagonal orthogonal:
+        1. Vector L2 norms are preserved: ||R^d_{Theta, m} x||_2 = ||x||_2.
+        2. Inner products depend solely on relative offset (n - m):
+           (R^d_{Theta, m} q)^T (R^d_{Theta, n} k) = q^T R^d_{Theta, n - m} k
+           = Re[sum_{i=0}^{d/2-1} q_{[2i:2i+1]} k^*_{[2i:2i+1]} e^{i(m-n)theta_i}].
+        3. Position 0 has phase offset gamma = 0 (identity rotation).
+    """
+
+    def __init__(self, dim: int, base: float = 10000.0, max_seq_len: int = 2048):
+        """Initialize inverse frequencies and precompute cos/sin caches.
+
+        Args:
+            dim: Even dimension of each rotated vector (typically head_dim;
+                dim == 2 gives the exact 2D base case of eq. (12)-(13)).
+            base: Geometric frequency base (default 10000.0 per eq. (15)).
+            max_seq_len: Initial cached sequence length. The cache grows
+                dynamically whenever a longer sequence is encountered.
+        """
+        super().__init__()
+        if dim <= 0 or dim % 2 != 0:
+            raise ValueError(f"RoPE dimension must be positive and even, got {dim}.")
+        if max_seq_len <= 0:
+            raise ValueError(f"max_seq_len must be positive, got {max_seq_len}.")
+
+        self.dim = dim
+        self.base = float(base)
+        self.max_seq_len = max_seq_len
+
+        # Frequency schedule eq. (15): theta_j = base ** (-2j / d), shape (dim // 2,)
+        inv_freq = self._compute_inv_freq(device=torch.device("cpu"), dtype=torch.float32)
+        self.register_buffer("inv_freq", inv_freq, persistent=False)
+
+        # Precompute float32 cos/sin caches of shape (max_seq_len, dim)
+        self._cache_computed_dtype = torch.float32
+        self._build_cache(max_seq_len, dtype=torch.float32)
+
+    def _compute_inv_freq(
+        self, device: torch.device, dtype: torch.dtype
+    ) -> torch.Tensor:
+        """Compute rotary inverse frequencies theta_j = base ** (-2j / d)."""
+        j = torch.arange(0, self.dim, 2, device=device, dtype=dtype)
+        return 1.0 / (self.base ** (j / self.dim))
+
+    def _build_cache(
+        self,
+        seq_len: int,
+        device: Optional[torch.device] = None,
+        dtype: Optional[torch.dtype] = None,
+    ) -> None:
+        """Build duplicated cos/sin angle buffers for 0-based positions [0, seq_len)."""
+        target_device = self.inv_freq.device if device is None else device
+        if dtype is None:
+            target_dtype = (
+                torch.float64
+                if self.inv_freq.dtype == torch.float64
+                else torch.float32
+            )
+        else:
+            target_dtype = dtype
+        if target_dtype == torch.float64:
+            # Recompute in float64 to avoid propagating float32 rounding at large positions
+            inv_freq = self._compute_inv_freq(device=target_device, dtype=torch.float64)
+        else:
+            inv_freq = self.inv_freq.to(device=target_device, dtype=target_dtype)
+        self._cache_computed_dtype = target_dtype
+
+        # 0-based positions (phase offset gamma = 0 -> position 0 is identity)
+        positions = torch.arange(seq_len, device=target_device, dtype=target_dtype)
+        # Outer product -> shape (seq_len, dim // 2)
+        angles = positions.unsqueeze(-1) * inv_freq
+        # Duplicate each pair to match Appendix B eq. (34) -> shape (seq_len, dim)
+        angles_dup = angles.repeat_interleave(2, dim=-1)
+
+        cos_cached = torch.cos(angles_dup)
+        sin_cached = torch.sin(angles_dup)
+        self.register_buffer("cos_cached", cos_cached, persistent=False)
+        self.register_buffer("sin_cached", sin_cached, persistent=False)
+
+    def forward(
+        self, x: torch.Tensor, position_ids: Optional[torch.Tensor] = None
+    ) -> torch.Tensor:
+        """Apply rotary position embedding to input tensor x.
+
+        Args:
+            x: Tensor of shape (..., N, dim) where dim == self.dim.
+            position_ids: Optional integer/float position indices of shape
+                (N,) or (B, N). If None, 0-based indices [0, ..., N - 1] are used.
+
+        Returns:
+            Rotated tensor of the same shape and dtype as x.
+        """
+        if x.size(-1) != self.dim:
+            raise ValueError(
+                f"Expected last dimension {self.dim}, got {x.size(-1)}."
+            )
+        seq_len = x.size(-2)
+        # Engineering stability choice: use float32 for fp16/bf16/fp32 inputs,
+        # and preserve float64 precision when inputs (or buffers) are float64.
+        compute_dtype = (
+            torch.float64
+            if x.dtype == torch.float64 or self.inv_freq.dtype == torch.float64
+            else torch.float32
+        )
+
+        if position_ids is None:
+            # Dynamically extend cache for arbitrary lengths, device moves, or float64 precision
+            need_f64_rebuild = compute_dtype == torch.float64 and (
+                self.cos_cached.dtype != torch.float64
+                or self._cache_computed_dtype != torch.float64
+            )
+            if (
+                seq_len > self.cos_cached.size(0)
+                or self.cos_cached.device != x.device
+                or need_f64_rebuild
+            ):
+                self._build_cache(
+                    max(seq_len, self.cos_cached.size(0)),
+                    device=x.device,
+                    dtype=compute_dtype,
+                )
+
+            # Reshape (N, dim) -> (1, ..., 1, N, dim) to broadcast across leading axes
+            broadcast_shape = (1,) * (x.ndim - 2) + (seq_len, self.dim)
+            cos = self.cos_cached[:seq_len].to(dtype=compute_dtype).view(broadcast_shape)
+            sin = self.sin_cached[:seq_len].to(dtype=compute_dtype).view(broadcast_shape)
+        else:
+            if position_ids.ndim not in (1, 2):
+                raise ValueError(
+                    f"position_ids must be 1D (N,) or 2D (B, N), got shape {tuple(position_ids.shape)}."
+                )
+            if position_ids.size(-1) != seq_len:
+                raise ValueError(
+                    f"position_ids length ({position_ids.size(-1)}) must match x sequence length ({seq_len})."
+                )
+            pos = position_ids.to(device=x.device, dtype=compute_dtype)
+            if compute_dtype == torch.float64:
+                inv_freq = self._compute_inv_freq(device=x.device, dtype=torch.float64)
+            else:
+                inv_freq = self.inv_freq.to(device=x.device, dtype=compute_dtype)
+
+            # angles: (..., N, dim // 2) -> duplicated: (..., N, dim)
+            angles = pos.unsqueeze(-1) * inv_freq
+            angles_dup = angles.repeat_interleave(2, dim=-1)
+            cos = torch.cos(angles_dup)
+            sin = torch.sin(angles_dup)
+
+            if position_ids.ndim == 1:
+                broadcast_shape = (1,) * (x.ndim - 2) + (seq_len, self.dim)
+                cos = cos.view(broadcast_shape)
+                sin = sin.view(broadcast_shape)
+            else:
+                # 2D position_ids (B, N): insert singleton head axis(es) for (B, H, N, dim)
+                batch_size = pos.size(0)
+                if x.ndim >= 3:
+                    broadcast_shape = (batch_size,) + (1,) * (x.ndim - 3) + (seq_len, self.dim)
+                    cos = cos.view(broadcast_shape)
+                    sin = sin.view(broadcast_shape)
+
+        # Perform orthogonal rotation in compute_dtype (float32 stability or float64 precision)
+        x_calc = x.to(compute_dtype)
+        # Interleaved adjacent pairs: (..., N, dim // 2, 2)
+        x_pairs = x_calc.view(*x_calc.shape[:-1], -1, 2)
+        # Pairwise sign-swap (x_{2i}, x_{2i+1}) -> (-x_{2i+1}, x_{2i})
+        # Corrects printed typo (-x_{d-1}, x_d) in Appendix B eq. (34) to (-x_d, x_{d-1})
+        x_rot = torch.stack((-x_pairs[..., 1], x_pairs[..., 0]), dim=-1).reshape_as(x_calc)
+
+        out = x_calc * cos + x_rot * sin
+        return out.to(dtype=x.dtype)
+
+
+class RoPESelfAttention(nn.Module):
+    """Multi-head scaled dot-product self-attention with multiplicative RoPE.
+
+    Implements eq. (2), eq. (14), and eq. (16):
+        q_m = R^{d_head}_{Theta, m} (W_q x_m)
+        k_n = R^{d_head}_{Theta, n} (W_k x_n)
+        v_n = W_v x_n   (values remain unrotated)
+        a_{m, n} = softmax_n(q_m^T k_n / sqrt(d_head))
+        o_m = sum_n a_{m, n} v_n
+
+    Note: The printed RHS of eq. (16) omits subscript m on x^T and transpose on W_q;
+    the exact identity is (R^d_{Theta, m} W_q x_m)^T (R^d_{Theta, n} W_k x_n)
+    = x_m^T W_q^T R^d_{Theta, n - m} W_k x_n.
+    """
+
+    def __init__(
+        self,
+        hidden_size: int,
+        num_heads: int,
+        dropout: float = 0.1,
+        rope_base: float = 10000.0,
+        max_seq_len: int = 2048,
+        bias: bool = True,
+    ):
+        """Initialize multi-head RoPE self-attention.
+
+        Args:
+            hidden_size: Model hidden dimension d_model.
+            num_heads: Number of attention heads H.
+            dropout: Attention weight dropout probability.
+            rope_base: Base frequency for RotaryPositionEmbedding.
+            max_seq_len: Initial RoPE cache length (dynamically expandable).
+            bias: Whether to include additive bias terms in projections
+                (standard BERT/WoBERT convention).
+        """
+        super().__init__()
+        if hidden_size % num_heads != 0:
+            raise ValueError(
+                f"hidden_size ({hidden_size}) must be divisible by num_heads ({num_heads})."
+            )
+        head_dim = hidden_size // num_heads
+        if head_dim % 2 != 0:
+            raise ValueError(
+                f"head_dim ({head_dim}) must be even for Rotary Position Embedding."
+            )
+
+        self.hidden_size = hidden_size
+        self.num_heads = num_heads
+        self.head_dim = head_dim
+        self.scale = 1.0 / math.sqrt(self.head_dim)
+
+        self.q_proj = nn.Linear(hidden_size, hidden_size, bias=bias)
+        self.k_proj = nn.Linear(hidden_size, hidden_size, bias=bias)
+        self.v_proj = nn.Linear(hidden_size, hidden_size, bias=bias)
+        self.out_proj = nn.Linear(hidden_size, hidden_size, bias=bias)
+
+        self.rope = RotaryPositionEmbedding(
+            dim=self.head_dim, base=rope_base, max_seq_len=max_seq_len
+        )
+        self.attn_dropout = nn.Dropout(dropout)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        attention_mask: Optional[torch.Tensor] = None,
+        position_ids: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """Compute multi-head self-attention with RoPE.
+
+        Args:
+            x: Input hidden states of shape (B, N, hidden_size).
+            attention_mask: Optional additive float mask broadcastable to
+                (B, num_heads, N, N), with 0 for valid positions and a large
+                negative value (e.g., -1e9 or -inf) for masked positions.
+            position_ids: Optional position indices of shape (N,) or (B, N).
+
+        Returns:
+            Contextualized output tensor of shape (B, N, hidden_size).
+        """
+        batch_size, seq_len, _ = x.shape
+
+        # Project and split heads: (B, N, hidden_size) -> (B, H, N, head_dim)
+        q = self.q_proj(x).view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        k = self.k_proj(x).view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        v = self.v_proj(x).view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+
+        # Multiplicatively rotate queries and keys only; values remain unrotated
+        q = self.rope(q, position_ids=position_ids)
+        k = self.rope(k, position_ids=position_ids)
+
+        # Scaled dot-product logits: (B, H, N, N)
+        scores = torch.matmul(q, k.transpose(-2, -1)) * self.scale
+
+        if attention_mask is not None:
+            scores = scores + attention_mask
+
+        attn_weights = F.softmax(scores, dim=-1)
+        attn_weights = self.attn_dropout(attn_weights)
+
+        # Weighted sum of values: (B, H, N, head_dim)
+        context = torch.matmul(attn_weights, v)
+        # Merge heads: (B, N, hidden_size)
+        context = context.transpose(1, 2).contiguous().view(batch_size, seq_len, self.hidden_size)
+        return self.out_proj(context)
+
+
+class RoPELinearSelfAttention(nn.Module):
+    """Multi-head kernelized linear self-attention equipped with RoPE.
+
+    Implements eq. (18)-(19):
+        Attention(Q, K, V)_m =
+            sum_n (R^d_{Theta, m} varphi(q_m))^T (R^d_{Theta, n} phi(k_n)) v_n
+            -------------------------------------------------------------------
+                      sum_n varphi(q_m)^T phi(k_n)
+
+    RoPE is applied ONLY to the feature-mapped queries and keys in the numerator
+    (computed associatively in O(N * d_head^2)), while the denominator is left
+    unrotated to avoid division by zero. Because rotation introduces signed
+    inner products, numerator weights are not strictly probabilistically
+    normalized, while orthogonality preserves feature-map vector norms.
+
+    Supports both paper-cited non-negative feature maps:
+        - 'elu': varphi(x) = phi(x) = elu(x) + 1
+        - 'softmax_exp': varphi(q) = softmax(q), phi(k) = exp(k)
+          (paper prints varphi(k_j) as a minor typo for phi(k_j)).
+    """
+
+    def __init__(
+        self,
+        hidden_size: int,
+        num_heads: int,
+        feature_map: Literal["elu", "softmax_exp"] = "elu",
+        rope_base: float = 10000.0,
+        max_seq_len: int = 2048,
+        bias: bool = True,
+        eps: float = 1e-6,
+    ):
+        """Initialize linear self-attention with RoPE.
+
+        Args:
+            hidden_size: Model hidden dimension d_model.
+            num_heads: Number of attention heads H.
+            feature_map: Non-negative kernel feature map ('elu' or 'softmax_exp').
+            rope_base: Base frequency for RotaryPositionEmbedding.
+            max_seq_len: Initial RoPE cache length (dynamically expandable).
+            bias: Whether to include additive bias terms in projections.
+            eps: Small numerical safeguard added to the unrotated denominator.
+        """
+        super().__init__()
+        if hidden_size % num_heads != 0:
+            raise ValueError(
+                f"hidden_size ({hidden_size}) must be divisible by num_heads ({num_heads})."
+            )
+        head_dim = hidden_size // num_heads
+        if head_dim % 2 != 0:
+            raise ValueError(
+                f"head_dim ({head_dim}) must be even for Rotary Position Embedding."
+            )
+        if feature_map not in ("elu", "softmax_exp"):
+            raise ValueError(
+                f"Unsupported feature_map '{feature_map}'. Expected 'elu' or 'softmax_exp'."
+            )
+
+        self.hidden_size = hidden_size
+        self.num_heads = num_heads
+        self.head_dim = head_dim
+        self.feature_map = feature_map
+        self.eps = eps
+
+        self.q_proj = nn.Linear(hidden_size, hidden_size, bias=bias)
+        self.k_proj = nn.Linear(hidden_size, hidden_size, bias=bias)
+        self.v_proj = nn.Linear(hidden_size, hidden_size, bias=bias)
+        self.out_proj = nn.Linear(hidden_size, hidden_size, bias=bias)
+
+        self.rope = RotaryPositionEmbedding(
+            dim=self.head_dim, base=rope_base, max_seq_len=max_seq_len
+        )
+
+    def _apply_feature_map(
+        self, q: torch.Tensor, k: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Apply the configured non-negative feature maps varphi(q) and phi(k)."""
+        if self.feature_map == "elu":
+            phi_q = F.elu(q) + 1.0
+            phi_k = F.elu(k) + 1.0
+        else:
+            # 'softmax_exp': separate normalization per Section 3.3 / [19]
+            phi_q = F.softmax(q, dim=-1)
+            phi_k = torch.exp(k)
+        return phi_q, phi_k
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        attention_mask: Optional[torch.Tensor] = None,
+        position_ids: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """Compute linear self-attention with RoPE.
+
+        Args:
+            x: Input hidden states of shape (B, N, hidden_size).
+            attention_mask: Optional binary valid-token mask of shape (B, N) or
+                broadcastable shape (B, 1, N, 1) with 1 for valid and 0 for pad.
+            position_ids: Optional position indices of shape (N,) or (B, N).
+
+        Returns:
+            Contextualized output tensor of shape (B, N, hidden_size).
+        """
+        batch_size, seq_len, _ = x.shape
+
+        # Project and split heads: (B, N, hidden_size) -> (B, H, N, head_dim)
+        q = self.q_proj(x).view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        k = self.k_proj(x).view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        v = self.v_proj(x).view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+
+        # Non-negative feature maps: (B, H, N, head_dim)
+        phi_q, phi_k = self._apply_feature_map(q, k)
+
+        if attention_mask is not None:
+            mask = attention_mask.to(dtype=phi_k.dtype)
+            if mask.ndim == 2:
+                mask = mask[:, None, :, None]
+            phi_k = phi_k * mask
+            v = v * mask
+
+        # Apply RoPE ONLY to the numerator feature-mapped queries and keys (eq. 19)
+        q_rot = self.rope(phi_q, position_ids=position_ids)
+        k_rot = self.rope(phi_k, position_ids=position_ids)
+
+        # Associative numerator: q_rot @ (k_rot^T @ v) in O(N * head_dim^2)
+        kv = torch.matmul(k_rot.transpose(-2, -1), v)  # (B, H, head_dim, head_dim)
+        numerator = torch.matmul(q_rot, kv)  # (B, H, N, head_dim)
+
+        # Unrotated denominator to prevent division by zero (eq. 19)
+        k_sum = phi_k.sum(dim=-2, keepdim=True).transpose(-2, -1)  # (B, H, head_dim, 1)
+        denominator = torch.matmul(phi_q, k_sum)  # (B, H, N, 1)
+
+        context = numerator / (denominator + self.eps)  # (B, H, N, head_dim)
+        context = context.transpose(1, 2).contiguous().view(batch_size, seq_len, self.hidden_size)
+        return self.out_proj(context)
+
+
+class RoFormerEmbeddings(nn.Module):
+    """Token and segment embeddings for RoFormer (WoBERT-derived, no abs pos emb).
+
+    RoFormer uses word-level tokenization (Chinese WoBERT backbone) and removes
+    additive absolute position embeddings completely; positional information is
+    injected solely via multiplicative RoPE inside self-attention layers.
+    """
+
+    def __init__(
+        self,
+        vocab_size: int,
+        hidden_size: int,
+        type_vocab_size: int = 2,
+        pad_token_id: int = 0,
+        layer_norm_eps: float = 1e-12,
+        dropout: float = 0.1,
+    ):
+        """Initialize word and token-type embeddings without position embeddings."""
+        super().__init__()
+        self.word_embeddings = nn.Embedding(vocab_size, hidden_size, padding_idx=pad_token_id)
+        self.token_type_embeddings = nn.Embedding(type_vocab_size, hidden_size)
+        self.layer_norm = nn.LayerNorm(hidden_size, eps=layer_norm_eps)
+        self.dropout = nn.Dropout(dropout)
+
+    def forward(
+        self, input_ids: torch.Tensor, token_type_ids: Optional[torch.Tensor] = None
+    ) -> torch.Tensor:
+        """Compute token + segment embeddings with LayerNorm and dropout.
+
+        Args:
+            input_ids: Token indices of shape (B, N).
+            token_type_ids: Optional segment indices of shape (B, N). Defaults
+                to all zeros if omitted.
+
+        Returns:
+            Embedded representations of shape (B, N, hidden_size).
+        """
+        tok_emb = self.word_embeddings(input_ids)
+        if token_type_ids is None:
+            token_type_ids = torch.zeros_like(input_ids)
+        x = tok_emb + self.token_type_embeddings(token_type_ids)
+        x = self.layer_norm(x)
+        x = self.dropout(x)
+        return x
+
+
+class RoFormerFeedForward(nn.Module):
+    """Standard BERT/WoBERT position-wise feed-forward network (GELU)."""
+
+    def __init__(self, hidden_size: int, intermediate_size: int, dropout: float = 0.1):
+        """Initialize two-layer MLP with GELU activation and dropout."""
+        super().__init__()
+        self.dense_in = nn.Linear(hidden_size, intermediate_size)
+        self.act = nn.GELU()
+        self.dense_out = nn.Linear(intermediate_size, hidden_size)
+        self.dropout = nn.Dropout(dropout)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply position-wise FFN to input tensor of shape (B, N, hidden_size)."""
+        h = self.act(self.dense_in(x))
+        h = self.dense_out(h)
+        return self.dropout(h)
+
+
+class RoFormerEncoderLayer(nn.Module):
+    """Single WoBERT-style Transformer encoder layer with RoPE self-attention.
+
+    Supports both standard scaled dot-product RoPE self-attention
+    ('standard') and linear RoPE self-attention ('linear') with Post-LN
+    residual connections.
+    """
+
+    def __init__(
+        self,
+        hidden_size: int,
+        num_heads: int,
+        intermediate_size: int,
+        dropout: float = 0.1,
+        layer_norm_eps: float = 1e-12,
+        rope_base: float = 10000.0,
+        max_seq_len: int = 2048,
+        attention_type: Literal["standard", "linear"] = "standard",
+        linear_feature_map: Literal["elu", "softmax_exp"] = "elu",
+    ):
+        """Initialize a RoFormer encoder block."""
+        super().__init__()
+        if attention_type == "standard":
+            self.attention = RoPESelfAttention(
+                hidden_size=hidden_size,
+                num_heads=num_heads,
+                dropout=dropout,
+                rope_base=rope_base,
+                max_seq_len=max_seq_len,
+            )
+        elif attention_type == "linear":
+            self.attention = RoPELinearSelfAttention(
+                hidden_size=hidden_size,
+                num_heads=num_heads,
+                feature_map=linear_feature_map,
+                rope_base=rope_base,
+                max_seq_len=max_seq_len,
+            )
+        else:
+            raise ValueError(
+                f"Unsupported attention_type '{attention_type}'. Expected 'standard' or 'linear'."
+            )
+
+        self.attn_dropout = nn.Dropout(dropout)
+        self.attn_layer_norm = nn.LayerNorm(hidden_size, eps=layer_norm_eps)
+        self.ffn = RoFormerFeedForward(hidden_size, intermediate_size, dropout=dropout)
+        self.ffn_layer_norm = nn.LayerNorm(hidden_size, eps=layer_norm_eps)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        attention_mask: Optional[torch.Tensor] = None,
+        position_ids: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """Apply RoPE self-attention and FFN with Post-LN residuals.
+
+        Args:
+            x: Input hidden states of shape (B, N, hidden_size).
+            attention_mask: Pre-formatted attention mask for the selected
+                attention_type (additive for 'standard', multiplicative for 'linear').
+            position_ids: Optional position indices of shape (N,) or (B, N).
+
+        Returns:
+            Output hidden states of shape (B, N, hidden_size).
+        """
+        attn_out = self.attention(x, attention_mask=attention_mask, position_ids=position_ids)
+        x = self.attn_layer_norm(x + self.attn_dropout(attn_out))
+        ffn_out = self.ffn(x)
+        x = self.ffn_layer_norm(x + ffn_out)
+        return x
+
+
+class RoFormerModel(nn.Module):
+    """Full RoFormer Transformer encoder (WoBERT backbone with RoPE).
+
+    Replaces absolute position embeddings with multiplicative Rotary Position
+    Embedding inside every self-attention layer. Dynamically expands RoPE
+    cos/sin caches to support arbitrary sequence lengths N beyond initial
+    max_seq_len.
+
+    Backbone defaults (12 layers, 768 hidden_size, 12 heads, 3072 FFN,
+    vocab_size=12000) follow standard BERT/WoBERT conventions as not specified
+    in the paper.
+    """
+
+    # 6-stage Chinese word-level pre-training curriculum from Table 2
+    PRETRAINING_STAGES = (
+        {"max_seq_len": 512, "batch_size": 256, "steps": "200k"},
+        {"max_seq_len": 1536, "batch_size": 256, "steps": "12.5k"},
+        {"max_seq_len": 256, "batch_size": 256, "steps": "120k"},
+        {"max_seq_len": 128, "batch_size": 512, "steps": "80k"},
+        {"max_seq_len": 1536, "batch_size": 256, "steps": "10k"},
+        {"max_seq_len": 512, "batch_size": 512, "steps": "30k"},
+    )
+
+    def __init__(
+        self,
+        vocab_size: int = 12000,
+        hidden_size: int = 768,
+        num_hidden_layers: int = 12,
+        num_attention_heads: int = 12,
+        intermediate_size: int = 3072,
+        type_vocab_size: int = 2,
+        pad_token_id: int = 0,
+        dropout: float = 0.1,
+        layer_norm_eps: float = 1e-12,
+        rope_base: float = 10000.0,
+        max_seq_len: int = 2048,
+        initializer_range: float = 0.02,
+        attention_type: Literal["standard", "linear"] = "standard",
+        linear_feature_map: Literal["elu", "softmax_exp"] = "elu",
+    ):
+        """Initialize the RoFormer encoder model."""
+        super().__init__()
+        if attention_type not in ("standard", "linear"):
+            raise ValueError(
+                f"Unsupported attention_type '{attention_type}'. Expected 'standard' or 'linear'."
+            )
+
+        self.attention_type = attention_type
+        self.initializer_range = initializer_range
+
+        self.embeddings = RoFormerEmbeddings(
+            vocab_size=vocab_size,
+            hidden_size=hidden_size,
+            type_vocab_size=type_vocab_size,
+            pad_token_id=pad_token_id,
+            layer_norm_eps=layer_norm_eps,
+            dropout=dropout,
+        )
+        self.layers = nn.ModuleList(
+            [
+                RoFormerEncoderLayer(
+                    hidden_size=hidden_size,
+                    num_heads=num_attention_heads,
+                    intermediate_size=intermediate_size,
+                    dropout=dropout,
+                    layer_norm_eps=layer_norm_eps,
+                    rope_base=rope_base,
+                    max_seq_len=max_seq_len,
+                    attention_type=attention_type,
+                    linear_feature_map=linear_feature_map,
+                )
+                for _ in range(num_hidden_layers)
+            ]
+        )
+
+        self.apply(self._init_weights)
+
+    def _init_weights(self, module: nn.Module) -> None:
+        """Initialize weights following standard BERT/WoBERT convention."""
+        if isinstance(module, nn.Linear):
+            nn.init.normal_(module.weight, mean=0.0, std=self.initializer_range)
+            if module.bias is not None:
+                nn.init.zeros_(module.bias)
+        elif isinstance(module, nn.Embedding):
+            nn.init.normal_(module.weight, mean=0.0, std=self.initializer_range)
+            if module.padding_idx is not None:
+                module.weight.data[module.padding_idx].zero_()
+        elif isinstance(module, nn.LayerNorm):
+            nn.init.ones_(module.weight)
+            nn.init.zeros_(module.bias)
+
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        token_type_ids: Optional[torch.Tensor] = None,
+        attention_mask: Optional[torch.Tensor] = None,
+        position_ids: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """Encode input token sequence into contextualized hidden states.
+
+        Args:
+            input_ids: Token indices of shape (B, N).
+            token_type_ids: Optional segment indices of shape (B, N).
+            attention_mask: Optional binary valid-token mask of shape (B, N)
+                with 1 for valid tokens and 0 for padding tokens.
+            position_ids: Optional custom position indices of shape (N,) or (B, N).
+
+        Returns:
+            Final sequence representations of shape (B, N, hidden_size).
+        """
+        x = self.embeddings(input_ids, token_type_ids=token_type_ids)
+
+        if attention_mask is not None:
+            if self.attention_type == "standard":
+                # Additive float mask broadcastable to (B, H, N, N)
+                ext_mask = (1.0 - attention_mask[:, None, None, :].to(dtype=x.dtype)) * -1e9
+            else:
+                # Multiplicative mask broadcastable to (B, H, N, head_dim)
+                ext_mask = attention_mask[:, None, :, None].to(dtype=x.dtype)
+        else:
+            ext_mask = None
+
+        for layer in self.layers:
+            x = layer(x, attention_mask=ext_mask, position_ids=position_ids)
+
+        return x
+
+
+if __name__ == "__main__":
+    torch.manual_seed(42)
+
+    B, N, vocab_size, hidden_size, num_heads = 2, 64, 1000, 128, 4
+    input_ids = torch.randint(1, vocab_size, (B, N))
+    attention_mask = torch.ones(B, N, dtype=torch.long)
+    attention_mask[:, -5:] = 0
+
+    model = RoFormerModel(
+        vocab_size=vocab_size,
+        hidden_size=hidden_size,
+        num_hidden_layers=2,
+        num_attention_heads=num_heads,
+        intermediate_size=256,
+        max_seq_len=32,
+        attention_type="standard",
+    )
+    out = model(input_ids, attention_mask=attention_mask)
+
+    linear_model = RoFormerModel(
+        vocab_size=vocab_size,
+        hidden_size=hidden_size,
+        num_hidden_layers=2,
+        num_attention_heads=num_heads,
+        intermediate_size=256,
+        max_seq_len=32,
+        attention_type="linear",
+        linear_feature_map="elu",
+    )
+    linear_out = linear_model(input_ids, attention_mask=attention_mask)
+
+    print("Standard RoFormer output shape:", tuple(out.shape))
+    print("Linear RoFormer output shape:", tuple(linear_out.shape))
+
+    # Verify arbitrary sequence length expansion (e.g., N = 1536 > max_seq_len = 32)
+    long_ids = torch.randint(1, vocab_size, (1, 1536))
+    long_out = linear_model(long_ids)
+    assert long_out.shape == (1, 1536, hidden_size)
+    print("Long-sequence (N=1536) linear output shape:", tuple(long_out.shape))
+
+    # Verify shift invariance (0-based vs 1-based position_ids) in eval mode
+    model.eval()
+    pos0 = torch.arange(N)
+    pos1 = torch.arange(1, N + 1)
+    with torch.no_grad():
+        assert torch.allclose(
+            model(input_ids, position_ids=pos0),
+            model(input_ids, position_ids=pos1),
+            atol=1e-5,
+        )
+
+    # Verify orthogonal norm preservation
+    rope = RotaryPositionEmbedding(dim=32, max_seq_len=16)
+    x = torch.randn(B, num_heads, N, 32)
+    x_rot = rope(x)
+    assert torch.allclose(x.norm(dim=-1), x_rot.norm(dim=-1), atol=1e-5)
+
+    # Verify eq. (34) matches explicit block-diagonal matrix R^d_{Theta, m} (eq. 15)
+    # and complex-pair inner product (eq. 35), including dim=2 base case
+    for test_dim in (2, 8):
+        test_rope = RotaryPositionEmbedding(dim=test_dim, max_seq_len=16)
+        q_vec = torch.randn(1, 10, test_dim)
+        k_vec = torch.randn(1, 10, test_dim)
+        q_r = test_rope(q_vec)
+        k_r = test_rope(k_vec)
+
+        thetas = test_rope.inv_freq
+        m, n = 3, 7
+        R_m = torch.zeros(test_dim, test_dim)
+        for j in range(test_dim // 2):
+            ang = m * thetas[j]
+            c, s = torch.cos(ang), torch.sin(ang)
+            R_m[2 * j, 2 * j] = c
+            R_m[2 * j, 2 * j + 1] = -s
+            R_m[2 * j + 1, 2 * j] = s
+            R_m[2 * j + 1, 2 * j + 1] = c
+        assert torch.allclose(q_r[0, m], R_m @ q_vec[0, m], atol=1e-5)
+
+        q_c = torch.view_as_complex(q_vec[0, m].view(-1, 2).contiguous())
+        k_c = torch.view_as_complex(k_vec[0, n].view(-1, 2).contiguous())
+        complex_dot = (q_c * k_c.conj() * torch.exp(1j * (m - n) * thetas)).real.sum()
+        assert torch.allclose(torch.dot(q_r[0, m], k_r[0, n]), complex_dot, atol=1e-5)
+
+    # Verify odd dimension raises ValueError
+    try:
+        RotaryPositionEmbedding(dim=15)
+        raise AssertionError("Expected ValueError for odd dimension")
+    except ValueError:
+        pass
+
+    # Verify autodiff produces finite gradients across all parameters
+    model.train()
+    loss = out.sum() + linear_out.sum()
+    loss.backward()
+    for p in list(model.parameters()) + list(linear_model.parameters()):
+        assert p.grad is not None and torch.isfinite(p.grad).all()
+
+    print("All validations passed.")

@@ -1,0 +1,34 @@
+{
+  "status": "repaired_unverified",
+  "original_candidate_sha256": "8f84064a7cb07d70b509d7f81e904cdf6bed6e3088e5c7e6fe326bfdfbc6d66f",
+  "source_pdf_sha256": "2987844c31e154ee10c2e59b64b0ba2f793447bc0c6eeeb2bf435141ed0b69db",
+  "validation_report": "rope-validation.json",
+  "original_checks": {
+    "passed": 3,
+    "total": 7
+  },
+  "failed_checks": [
+    "rope_multi_reference",
+    "rope_relative_inner_product",
+    "rope_shared_position_shift",
+    "rope_input_gradient"
+  ],
+  "model": "gemini-helium",
+  "executed": false,
+  "mathematically_verified": false,
+  "proposal_origin": "saved_attempt",
+  "reused_attempt": "repair-01",
+  "allowed_private_helper_extensions": [
+    "RotaryPositionEmbedding._build_cache"
+  ],
+  "proposal_sha256": "bcee4e7bb6b03a28f95676dad83fe0ad2ba93709422be0a0ba683985dca763c8",
+  "repaired_candidate_sha256": "b84b3790456a6a4657d63b638570ee3729d3e46b33abcbd23d62d53a65ce3d3a",
+  "engineering_assumptions": [
+    "Numerical precision policy in RotaryPositionEmbedding (not specified in the paper): keep default buffers in float32, compute rotations in float32 for float16/bfloat16/float32 inputs for numerical stability, and preserve/recompute frequencies, cos/sin, and rotations in float64 when input tensors or buffers are float64."
+  ],
+  "edit_reasons": [
+    "Hardcoding float32 for inv_freq and cos/sin cache caused ~5e-7 to 2e-6 rounding errors on float64 inputs at positions up to 2048 (failing rope_multi_reference, rope_relative_inner_product, and rope_shared_position_shift). Adding _compute_inv_freq and optional dtype support in _build_cache allows true float64 frequency and cache computation (even if .double() cast an already-rounded float32 buffer) while preserving float32 defaults for standard callers.",
+    "Unconditionally casting pos and inv_freq to float32 introduced float32 rounding error for float64 inputs (failing rope_multi_reference, rope_relative_inner_product, and rope_shared_position_shift). Selecting compute_dtype=torch.float64 when x or inv_freq is float64 computes exact float64 angles/cos/sin in both cached and explicit position_ids paths, and tracks _cache_computed_dtype so caches cast via .double() are rebuilt in true float64.",
+    "Downcasting float64 inputs to float32 quantized small finite-difference perturbations in gradcheck (causing the GradcheckError in rope_input_gradient) and introduced rounding error on float64 reference checks. Using compute_dtype preserves float64 precision end-to-end while keeping float32 promotion for lower-precision dtypes."
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "candidate": "implementation.py.txt",
+  "candidate_sha256": "b84b3790456a6a4657d63b638570ee3729d3e46b33abcbd23d62d53a65ce3d3a",
+  "torch_version": "2.16.0+cpu",
+  "execution": "manual_trusted_local_not_isolated",
+  "status": "targeted_checks_passed",
+  "passed": 7,
+  "total": 7,
+  "checks": [
+    {
+      "name": "rope_position_zero",
+      "passed": true,
+      "detail": {
+        "max_absolute_error": 0.0
+      }
+    },
+    {
+      "name": "rope_pair_rotation_and_frequency",
+      "passed": true,
+      "detail": {
+        "max_absolute_error": 0.0
+      }
+    },
+    {
+      "name": "rope_multi_reference",
+      "passed": true,
+      "detail": {
+        "dimensions": [
+          2,
+          4,
+          6,
+          8
+        ],
+        "positions": [
+          0,
+          1,
+          2,
+          7,
+          19,
+          31,
+          1023,
+          2048
+        ],
+        "max_absolute_error": 2.886579864025407e-14
+      }
+    },
+    {
+      "name": "rope_norm_preservation",
+      "passed": true,
+      "detail": {
+        "max_absolute_squared_norm_error": 7.105427357601002e-15
+      }
+    },
+    {
+      "name": "rope_relative_inner_product",
+      "passed": true,
+      "detail": {
+        "max_absolute_dot_error": 6.217248937900877e-15
+      }
+    },
+    {
+      "name": "rope_shared_position_shift",
+      "passed": true,
+      "detail": {
+        "max_absolute_shift_error": 1.1546319456101628e-14
+      }
+    },
+    {
+      "name": "rope_input_gradient",
+      "passed": true,
+      "detail": "Input gradient agrees with finite differences"
+    }
+  ],
+  "profile": "rope-core",
+  "scope": "Seven pre-defined RoPE rotation checks, not full attention, encoder or training validation"
+}

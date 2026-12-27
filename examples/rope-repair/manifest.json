@@ -1,0 +1,37 @@
+{
+  "case": "rope-v2-repair",
+  "paper": {
+    "title": "RoFormer: Enhanced Transformer with Rotary Position Embedding",
+    "url": "https://arxiv.org/abs/2104.09864v1",
+    "version": "arXiv v1",
+    "pdf_sha256": "2987844c31e154ee10c2e59b64b0ba2f793447bc0c6eeeb2bf435141ed0b69db"
+  },
+  "environment": {
+    "execution": "manual_trusted_local_not_isolated",
+    "torch_version": "2.16.0+cpu",
+    "repair_model": "gemini-helium"
+  },
+  "before": {
+    "candidate_sha256": "8f84064a7cb07d70b509d7f81e904cdf6bed6e3088e5c7e6fe326bfdfbc6d66f",
+    "profile": "rope-core",
+    "passed": 3,
+    "total": 7
+  },
+  "after": {
+    "candidate_sha256": "b84b3790456a6a4657d63b638570ee3729d3e46b33abcbd23d62d53a65ce3d3a",
+    "profile": "rope-core",
+    "passed": 7,
+    "total": 7
+  },
+  "proposal_sha256": "bcee4e7bb6b03a28f95676dad83fe0ad2ba93709422be0a0ba683985dca763c8",
+  "files_sha256": {
+    "before/implementation.py.txt": "8f84064a7cb07d70b509d7f81e904cdf6bed6e3088e5c7e6fe326bfdfbc6d66f",
+    "before/rope-validation.json": "2a4a7f65991394be5339d7b2977723309a97839b752b25eac9fa35f4bd131800",
+    "after/implementation.py.txt": "b84b3790456a6a4657d63b638570ee3729d3e46b33abcbd23d62d53a65ce3d3a",
+    "after/rope-validation.json": "7397e76e6316c76ab546005bde2b41b4e614cbca00bf5f50e8b084aed9f18647",
+    "repair.diff": "79664971b70a7919278e1a56caffef0b67da797a160287c9b888133dbcc6fe8c",
+    "repair-report.json": "5ad90d5eb9c5f74432dd095a72e0369e21f28e659f957ef91c2d152deff7da52",
+    "rejected-repair-report.json": "bd5fd1eaa47557c3715d5447106f5a09a2b5b27847aa9df5fc5e589b4b759066"
+  },
+  "scope": "Integrity-checked local artifacts, not independently authenticated execution or full paper reproduction."
+}

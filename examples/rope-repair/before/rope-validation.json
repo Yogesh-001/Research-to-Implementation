@@ -1,0 +1,58 @@
+{
+  "candidate": "implementation.py.txt",
+  "candidate_sha256": "8f84064a7cb07d70b509d7f81e904cdf6bed6e3088e5c7e6fe326bfdfbc6d66f",
+  "torch_version": "2.16.0+cpu",
+  "execution": "manual_trusted_local_not_isolated",
+  "status": "targeted_checks_failed",
+  "passed": 3,
+  "total": 7,
+  "checks": [
+    {
+      "name": "rope_position_zero",
+      "passed": true,
+      "detail": {
+        "max_absolute_error": 1.907348634588857e-08
+      }
+    },
+    {
+      "name": "rope_pair_rotation_and_frequency",
+      "passed": true,
+      "detail": {
+        "max_absolute_error": 3.034783313538014e-08
+      }
+    },
+    {
+      "name": "rope_multi_reference",
+      "passed": false,
+      "detail": "explicit positions (0, 1, 2, 7, 19, 31, 1023, 2048), dim=4: maximum absolute error 8.51006335e-07, tolerances atol=1e-07, rtol=1e-07",
+      "error_type": "AssertionError"
+    },
+    {
+      "name": "rope_norm_preservation",
+      "passed": true,
+      "detail": {
+        "max_absolute_squared_norm_error": 1.5630314500469922e-06
+      }
+    },
+    {
+      "name": "rope_relative_inner_product",
+      "passed": false,
+      "detail": "relative dot dim=4, m=19, n=2: maximum absolute error 5.03163929e-07, tolerances atol=1e-07, rtol=1e-07",
+      "error_type": "AssertionError"
+    },
+    {
+      "name": "rope_shared_position_shift",
+      "passed": false,
+      "detail": "shared shift 31, dim=4, m=1023, n=2048: maximum absolute error 2.01585807e-06, tolerances atol=1e-07, rtol=1e-07",
+      "error_type": "AssertionError"
+    },
+    {
+      "name": "rope_input_gradient",
+      "passed": false,
+      "detail": "Jacobian mismatch for output 0 with respect to input 0,\nnumerical:tensor([[-0.4172,  0.8941,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000],\n        [-0.9239, -0.4172,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000],\n        [ 0.0000,  0.0000,  1.0133,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000],\n        [ 0.0000,  0.0000,  0.0000,  1.0133,  0.0000,  0.0000,  0.0000,  0.0000],\n        [ 0.0000,  0.0000,  0.0000,  0.0000,  0.7749,  0.6557,  0.0000,  0.0000],\n        [ 0.0000,  0.0000,  0.0000,  0.0000, -0.6557,  0.7451,  0.0000,  0.0000],\n        [ 0.0000,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000,  0.9537,  0.0596],\n        [ 0.0000,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000, -0.0596,  1.0133]],\n       dtype=torch.float64)\nanalytical:tensor([[-0.4161,  0.9093,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000],\n        [-0.9093, -0.4161,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000],\n        [ 0.0000,  0.0000,  0.9998,  0.0200,  0.0000,  0.0000,  0.0000,  0.0000],\n        [ 0.0000,  0.0000, -0.0200,  0.9998,  0.0000,  0.0000,  0.0000,  0.0000],\n        [ 0.0000,  0.0000,  0.0000,  0.0000,  0.7539,  0.6570,  0.0000,  0.0000],\n        [ 0.0000,  0.0000,  0.0000,  0.0000, -0.6570,  0.7539,  0.0000,  0.0000],\n        [ 0.0000,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000,  0.9976,  0.0699],\n        [ 0.0000,  0.0000,  0.0000,  0.0000,  0.0000,  0.0000, -0.0699,  0.9976]],\n       dtype=torch.float64)\n",
+      "error_type": "GradcheckError"
+    }
+  ],
+  "profile": "rope-core",
+  "scope": "Seven pre-defined RoPE rotation checks, not full attention, encoder or training validation"
+}
