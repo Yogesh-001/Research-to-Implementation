@@ -2,7 +2,7 @@
 
 A research-paper-to-PyTorch candidate generation pipeline, originally created for the Microsoft Build AI Hackathon. V2 is being developed on the `research-to-implementation-v2` branch.
 
-## RMSNorm case study
+## Validation case studies
 
 The first V2 evaluation used the 2019 RMSNorm paper. A fixed CPU benchmark
 passed 6/9 checks before repair and 9/9 afterward. The model corrected a zero-state
@@ -13,8 +13,18 @@ before the repair experiment.
 [Case study and commands](docs/v2-rmsnorm-validation.md) |
 [Result summary](docs/evidence/rmsnorm-v2-repair.json)
 
-This is one manually reviewed, targeted experiment, not a full reproduction
-of the paper or evidence of generalization across papers.
+The second V2 evaluation used the rotary position embedding (RoPE) component
+of RoFormer (2021). The same seven predefined CPU checks passed 3/7 before
+and 7/7 after repair. The repair preserved float64 precision for frequencies,
+cached rotations and input gradients. A rejected private-helper change was
+reviewed and replayed with explicit approval, without another model request.
+
+[RoPE case study and commands](docs/v2-rope-benchmark.md) |
+[RoPE result summary](docs/evidence/rope-v2-repair.json)
+
+Both experiments used manually reviewed candidates and independent targeted
+benchmarks. They are not full paper reproductions or proof of correctness on
+arbitrary papers.
 
 ## Pipeline
 
@@ -85,10 +95,26 @@ diff, then copies only the selected evidence into `examples/rmsnorm-repair`.
 Review those files before committing them. No candidate is executed and
 no model call is made.
 
+## Replay the RoPE case (reviewed code only)
+
+Package the original and repaired candidates and recorded validation reports
+from the local experiment. The original source PDF is required to verify the
+digest but is not added to the bundle:
+
+```powershell
+python -m benchmarks.package_rope_case output/RUN_ID --paper output/roformer-v1.pdf --repair repair-02
+```
+
+The output is `examples/rope-repair`. Review all files before publishing.
+The package checks the saved repair provenance, source digest, candidate
+hashes, diff and benchmark verdicts without calling the provider or executing
+candidate code.
+
 ## Manual evidence-driven repair
 
-With a saved failed targeted validation report, run `python -m pipeline.repair_candidate output/RUN_ID --validation-report output/RUN_ID/targeted-validation.json`. It checks the original digest and saved test verdicts, makes one model request for bounded exact edits, and saves a new unverified candidate with a diff and assumptions. See [validation notes](docs/v2-rmsnorm-validation.md) for extended baseline and retest commands. The repaired candidate is never executed by the repair command; review it before manual retesting.
+With a saved failed targeted validation report, run `python -m pipeline.repair_candidate output/RUN_ID --validation-report output/RUN_ID/targeted-validation.json`. It checks the original digest and saved test verdicts, makes one model request for bounded exact edits, and saves a new unverified candidate with a diff and assumptions. A previously rejected proposal can be reviewed and replayed offline with explicit approval for a named private helper's optional parameter extension; see [RoPE validation notes](docs/v2-rope-benchmark.md). The repaired candidate is never executed by the repair command; review it before manual retesting.
 
 ## V2 development
 
 See [baseline findings and remaining work](docs/v2-baseline.md). See [milestone 2 source review](docs/v2-source-review.md) and [source-anchor follow-up](docs/v2-source-anchors.md). See [review recovery](docs/v2-review-recovery.md) for the recovery behavior. The second evaluation targets [RoPE](docs/v2-rope-benchmark.md). Automatic candidate execution still requires a genuinely isolated runtime.
+
