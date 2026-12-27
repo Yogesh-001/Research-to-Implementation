@@ -72,6 +72,20 @@ different) generation. This is one observed candidate-level improvement from
 guarantee of generalization. No isolated execution, training reproduction,
 or verification beyond the named checks is claimed.
 
+## Package the exact run
+
+From the repository root, use the original run directory and the successful
+repair attempt:
+
+```powershell
+python -m benchmarks.package_rmsnorm_case output/RUN_ID --repair repair-02
+```
+
+This checks the known candidate hashes, benchmark verdicts and repair diff
+before copying the selected case files. It omits the PDF, full source index,
+raw provider responses, environment files and local run metadata. Review the
+resulting `examples/rmsnorm-repair` directory before committing it.
+
 ## Reproduce and extend (reviewed code only)
 
 Install PyTorch separately. Keep the original candidate and report unchanged.
