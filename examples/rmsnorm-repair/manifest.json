@@ -1,0 +1,35 @@
+{
+  "case": "rmsnorm-v2-repair",
+  "paper": {
+    "title": "Root Mean Square Layer Normalization",
+    "url": "https://arxiv.org/abs/1910.07467v1",
+    "pdf_sha256": "a38ab771022fc10525d2b6b23de40307b2ca7b2bf463f5219da6a0ba1c41225f"
+  },
+  "environment": {
+    "platform": "Windows",
+    "torch_version": "2.16.0+cpu",
+    "model": "gemini-helium",
+    "execution": "manual_trusted_local_not_isolated"
+  },
+  "before": {
+    "candidate_sha256": "4358fc6f773a8686a6633979f4a67fd0d9c5dcdb7ac933afe247461e99dc3bda",
+    "profile": "extended",
+    "passed": 6,
+    "total": 9
+  },
+  "after": {
+    "candidate_sha256": "68466d775a3d43d4c0226a3448796eb232c6792bc0048501d51773a8081cf12a",
+    "profile": "extended",
+    "passed": 9,
+    "total": 9
+  },
+  "files_sha256": {
+    "before/implementation.py.txt": "4358fc6f773a8686a6633979f4a67fd0d9c5dcdb7ac933afe247461e99dc3bda",
+    "before/extended-validation.json": "fe377c7e8397ca0001fa8702e7172129ab073e2c42a83327058c999b553b632e",
+    "after/implementation.py.txt": "68466d775a3d43d4c0226a3448796eb232c6792bc0048501d51773a8081cf12a",
+    "after/extended-validation.json": "99cd5b36a3f1a4ffee996d9632b8ad272fe78bafc278fb373642cef6aca6a270",
+    "repair.diff": "fb3e307f254456448e831f33fdbf7e398825c37fecef591852feb5ed6f9d59bd",
+    "repair-report.json": "af80470161f46b16bc047ef01213564c5000521bc90d188f6eb69b3de1774af7"
+  },
+  "scope": "Integrity-checked local artifacts, not independently authenticated execution or full paper reproduction."
+}

@@ -1,0 +1,593 @@
+"""Root Mean Square Layer Normalization (RMSNorm) and Partial RMSNorm (pRMSNorm).
+
+Self-contained PyTorch implementation of RMSNorm, pRMSNorm, and the evaluated
+neural network components described in:
+"Root Mean Square Layer Normalization" (Zhang & Sennrich, NeurIPS 2019).
+
+Key design decisions faithful to the research contract:
+- Default ``eps=0.0`` matches the paper's omission of any numerical-stability
+  epsilon in Eq. (4), (5), (8)-(10), and the pRMSNorm formulation. Callers may
+  optionally pass a positive ``eps`` (e.g., 1e-6 or 1e-8) to guard against
+  all-zero inputs (or all-zero prefix slices in pRMSNorm), which otherwise
+  produce division by zero / NaN.
+- Gain parameters ``g`` are initialized to ones and bias parameters ``b`` /
+  ``bias`` are initialized to zeros (inferred from Section 3 LayerNorm
+  background).
+- No runtime sign restriction is imposed on inputs. The positive-scale
+  condition (alpha > 0, delta > 0) applies strictly to the paper's theoretical
+  scaling-invariance equalities in Eq. (6), (7), (8), (9), and (10), because
+  mathematically RMS(alpha * x) = |alpha| * RMS(x).
+- All normalization reductions include explicit division by the feature count
+  (``d`` for RMSNorm, ``k = ceil(d * p)`` for pRMSNorm, ``H * W`` or
+  ``ceil(H * W * p)`` for spatial normalization), preserving the 1/sqrt(n)
+  factor that distinguishes RMS from the unscaled Euclidean (L2) norm.
+"""
+
+import math
+from typing import Optional
+
+import torch
+import torch.nn as nn
+
+
+class RMSNorm(nn.Module):
+    """Root Mean Square Layer Normalization (Eq. 4).
+
+    Regularizes the summed input vector along the last dimension using only
+    the root mean square (RMS) statistic, completely omitting mean centering:
+
+        RMS(a) = sqrt((1 / d) * sum_{i=1}^{d} a_i^2 + eps)
+        a_bar_i = (a_i / RMS(a)) * g_i  [+ b_i if use_bias]
+
+    When ``eps=0.0`` and ``use_bias=False``, this matches Eq. (4) exactly and
+    projects each normalized vector (before gain scaling) onto a
+    sqrt(d)-scaled unit sphere: ||x / RMS(x)||_2 = sqrt(d).
+
+    Note on theoretical invariances & assumptions:
+    - Exact invariance to uniform input/weight scaling holds for positive
+      scalars (alpha > 0, delta > 0) because RMS(alpha * x) = |alpha| * RMS(x).
+      Runtime inputs are NOT restricted to positive values.
+    - Omits mean centering and reduces over all ``d`` features, so it is NOT
+      invariant to shift/re-centering perturbations or distinct per-row weight
+      scaling.
+    - With ``eps=0.0``, an all-zero input vector causes division by zero / NaN.
+    - Operates independently per sample/position along the last dimension with
+      no cross-batch dependencies, supporting variable-length RNN sequences.
+    """
+
+    def __init__(self, d: int, eps: float = 0.0, use_bias: bool = False) -> None:
+        """Initialize RMSNorm.
+
+        Args:
+            d: Feature dimension to normalize (must be > 0).
+            eps: Optional numerical-stability term added inside the square root.
+                Defaults to 0.0 to match Eq. (4) verbatim.
+            use_bias: If True, adds a learnable standalone shift bias ``b``
+                initialized to zeros (inferred from Eq. (5) and Section 3).
+                Defaults to False to match Eq. (4) verbatim.
+        """
+        super().__init__()
+        if d <= 0:
+            raise ValueError(f"Feature dimension d must be positive, got {d}.")
+        self.d = d
+        self.eps = eps
+        self.use_bias = use_bias
+
+        # Gain initialized to ones per Section 3 LayerNorm background.
+        self.g = nn.Parameter(torch.ones(d))
+        if use_bias:
+            # Bias initialized to zeros per Section 3 LayerNorm background.
+            self.b = nn.Parameter(torch.zeros(d))
+        else:
+            self.register_parameter("b", None)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply RMSNorm along the last dimension.
+
+        Tensor shapes:
+            Input x: (..., d)
+            sq_mean: (..., 1)
+            rms: (..., 1)
+            x_norm: (..., d)
+            self.g: (d,) broadcast to (..., d)
+            self.b (optional): (d,) broadcast to (..., d)
+            Output out: (..., d)
+        """
+        if x.shape[-1] != self.d:
+            raise ValueError(
+                f"Expected last dimension to be {self.d}, got {x.shape[-1]}."
+            )
+
+        # Explicitly divide by self.d inside sqrt to retain RMS scaling
+        # (differing from unscaled L2 norm by a factor of 1 / sqrt(d)).
+        sq_mean = torch.sum(x.pow(2), dim=-1, keepdim=True) / self.d
+        rms = torch.sqrt(sq_mean + self.eps)
+
+        # Normalize onto a sqrt(d)-scaled unit sphere without mean centering.
+        x_norm = x / rms
+        out = x_norm * self.g
+
+        if self.b is not None:
+            out = out + self.b
+        return out
+
+
+class pRMSNorm(nn.Module):
+    """Partial Root Mean Square Layer Normalization (Section 5).
+
+    Estimates the RMS statistic from the contiguous first ``k = ceil(d * p)``
+    elements along the last dimension, dividing the sum of squares by ``k``
+    rather than ``d``, then normalizes and scales all ``d`` elements:
+
+        k = ceil(d * p)
+        RMS(a) = sqrt((1 / k) * sum_{i=1}^{k} a_i^2 + eps)
+        a_bar_i = (a_i / RMS(a)) * g_i  [+ b_i if use_bias]   for i = 1..d
+
+    Note on assumptions and caveats:
+    - Default ``p=0.0625`` (6.25%) matches the paper's NLP experiments
+      (RNNSearch, Transformer, attentive reader, order-embedding). CIFAR-10 uses
+      ``p=0.125`` (12.5%).
+    - Range check ``0.0 < p <= 1.0`` ensures ``1 <= k <= d``.
+    - The prefix estimate is biased; very small ``k`` can cause inaccurate RMS
+      estimates and gradient explosion instability.
+    - Standard framework tensor slicing may run slower than full RMSNorm
+      without low-level fused kernels.
+    - With ``eps=0.0``, an all-zero prefix slice ``x[..., :k]`` produces
+      division by zero / NaN.
+    - Preserves the same uniform positive re-scaling invariance as RMSNorm
+      (and lacks re-centering and per-vector scaling invariance).
+    """
+
+    def __init__(
+        self,
+        d: int,
+        p: float = 0.0625,
+        eps: float = 0.0,
+        use_bias: bool = False,
+    ) -> None:
+        """Initialize pRMSNorm.
+
+        Args:
+            d: Full feature dimension (must be > 0).
+            p: Fraction of leading elements used to estimate RMS (0 < p <= 1).
+                Defaults to 0.0625 (6.25%).
+            eps: Optional numerical-stability term inside the square root.
+                Defaults to 0.0 per the paper's omission of epsilon.
+            use_bias: If True, adds a learnable bias ``b`` initialized to zeros.
+        """
+        super().__init__()
+        if d <= 0:
+            raise ValueError(f"Feature dimension d must be positive, got {d}.")
+        if not (0.0 < p <= 1.0):
+            raise ValueError(f"Partial ratio p must satisfy 0.0 < p <= 1.0, got {p}.")
+
+        self.d = d
+        self.p = p
+        self.k = math.ceil(d * p)
+        self.eps = eps
+        self.use_bias = use_bias
+
+        # Gain and optional bias span all d features.
+        self.g = nn.Parameter(torch.ones(d))
+        if use_bias:
+            self.b = nn.Parameter(torch.zeros(d))
+        else:
+            self.register_parameter("b", None)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply partial RMSNorm along the last dimension.
+
+        Tensor shapes:
+            Input x: (..., d)
+            x_partial = x[..., :k]: (..., k) where k = ceil(d * p)
+            sq_mean: (..., 1)
+            rms: (..., 1)
+            x_norm = x / rms: (..., d)
+            self.g: (d,) broadcast to (..., d)
+            self.b (optional): (d,) broadcast to (..., d)
+            Output out: (..., d)
+        """
+        if x.shape[-1] != self.d:
+            raise ValueError(
+                f"Expected last dimension to be {self.d}, got {x.shape[-1]}."
+            )
+
+        # Contiguous prefix slice (not random or strided subsampling).
+        x_partial = x[..., : self.k]
+
+        # Divide sum of squares by self.k (not self.d).
+        sq_mean = torch.sum(x_partial.pow(2), dim=-1, keepdim=True) / self.k
+        rms = torch.sqrt(sq_mean + self.eps)
+
+        # Normalize all d elements by the partial RMS estimate.
+        x_norm = x / rms
+        out = x_norm * self.g
+
+        if self.b is not None:
+            out = out + self.b
+        return out
+
+
+class RMSNormFeedForwardLayer(nn.Module):
+    """RMSNorm-enhanced feed-forward layer (Eq. 5).
+
+    Computes:
+        a = Wx                                 (bias-free linear projection)
+        a_bar = (a / RMS(a)) * g               (RMSNorm or pRMSNorm with gain g)
+        v = a_bar + b                          (pre-activation, clarifying Sec. 4.2)
+        y = f(v)                               (element-wise non-linearity)
+
+    Gradient properties via PyTorch reverse-mode autograd:
+    - dL/db = dL/dv                                            (Eq. 8)
+    - dL/dg = (dL/dv) * (a / RMS(a))                           (Eq. 8)
+    - dL/dW = (R @ (g * dL/dv)) @ x^T, equivalent to Eq. (9)'s Kronecker
+      formulation where R = (1 / RMS(a)) * (I - a a^T / (n * RMS(a)^2)).
+
+    Note on scaling analysis:
+    Because RMS(delta * x) = |delta| * RMS(x), invariance of y, dL/dg, and
+    input-scaled dL/dW (holding upstream dL/dv fixed) holds for positive
+    delta > 0, while R' = (1 / |delta|) * R. Under negative delta < 0, the
+    normalized term, dL/dg, and input-scaled dL/dW flip sign, and weight-scaled
+    dL/dW scales by 1 / |delta|.
+    """
+
+    def __init__(
+        self,
+        in_features: int,
+        out_features: int,
+        p: Optional[float] = None,
+        eps: float = 0.0,
+        activation: Optional[nn.Module] = None,
+    ) -> None:
+        """Initialize RMSNormFeedForwardLayer.
+
+        Args:
+            in_features: Input feature size m.
+            out_features: Output feature size n.
+            p: If provided, uses pRMSNorm with ratio ``p``; otherwise RMSNorm.
+            eps: Optional epsilon passed to the normalization layer (default 0.0).
+            activation: Optional element-wise activation module ``f(.)``.
+                Defaults to ``nn.Identity()``.
+        """
+        super().__init__()
+        self.linear = nn.Linear(in_features, out_features, bias=False)
+        if p is not None:
+            self.norm: nn.Module = pRMSNorm(
+                out_features, p=p, eps=eps, use_bias=False
+            )
+        else:
+            self.norm = RMSNorm(out_features, eps=eps, use_bias=False)
+
+        # Additive pre-activation bias placed after gain scaling per Eq. (5).
+        self.bias = nn.Parameter(torch.zeros(out_features))
+        self.activation = activation if activation is not None else nn.Identity()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply bias-free linear projection, RMSNorm/pRMSNorm, bias, and activation.
+
+        Tensor shapes:
+            Input x: (..., in_features)
+            Linear weight W: (out_features, in_features)
+            Projected a = Wx: (..., out_features)
+            Normalized and gained a_bar: (..., out_features)
+            Pre-activation v = a_bar + b: (..., out_features)
+            Output y = f(v): (..., out_features)
+        """
+        a = self.linear(x)
+        a_bar = self.norm(a)
+        v = a_bar + self.bias
+        y = self.activation(v)
+        return y
+
+
+class SpatialRMSNorm2d(nn.Module):
+    """Spatial RMSNorm / pRMSNorm for 2D convolutional feature maps.
+
+    Implements the ConvPool-CNN-C (CIFAR-10) normalization placement (Section A.4):
+    RMS statistics are reduced over width and height dimensions (H, W) per
+    channel, while gain ``g`` and bias ``b`` are applied channel-wise.
+
+    Explicit assumptions (left unspecified by the paper):
+    - Input layout is NCHW: ``(B, C, H, W)``.
+    - Reduction is per-channel over spatial dimensions with denominator ``H * W``
+      (or ``k = ceil(H * W * p)`` when ``p`` is set; CIFAR-10 uses ``p=0.125``).
+    - Partial prefix slicing uses row-major flattened spatial order.
+    """
+
+    def __init__(
+        self,
+        num_channels: int,
+        p: Optional[float] = None,
+        eps: float = 0.0,
+    ) -> None:
+        """Initialize SpatialRMSNorm2d.
+
+        Args:
+            num_channels: Number of channels C (must be > 0).
+            p: Optional partial ratio (0 < p <= 1) for spatial pRMSNorm
+                (e.g., 0.125 for CIFAR-10). If None, uses full spatial RMS.
+            eps: Optional numerical-stability term inside sqrt (default 0.0).
+        """
+        super().__init__()
+        if num_channels <= 0:
+            raise ValueError(
+                f"num_channels must be positive, got {num_channels}."
+            )
+        if p is not None and not (0.0 < p <= 1.0):
+            raise ValueError(f"Partial ratio p must satisfy 0.0 < p <= 1.0, got {p}.")
+
+        self.num_channels = num_channels
+        self.p = p
+        self.eps = eps
+
+        # Channel-wise gain (init 1) and bias (init 0) per Section 3 background.
+        self.g = nn.Parameter(torch.ones(1, num_channels, 1, 1))
+        self.b = nn.Parameter(torch.zeros(1, num_channels, 1, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Normalize over spatial dimensions (H, W) and scale/shift per channel.
+
+        Tensor shapes:
+            Input x: (B, C, H, W) with C = num_channels
+            If p is not None:
+                x_flat: (B, C, H * W)
+                x_partial: (B, C, k) where k = ceil(H * W * p)
+            rms: (B, C, 1, 1)
+            self.g, self.b: (1, C, 1, 1) broadcast to (B, C, H, W)
+            Output out: (B, C, H, W)
+        """
+        if x.ndim != 4 or x.shape[1] != self.num_channels:
+            raise ValueError(
+                f"Expected 4D NCHW tensor with C={self.num_channels}, "
+                f"got shape {tuple(x.shape)}."
+            )
+
+        batch_size, channels, height, width = x.shape
+        num_spatial = height * width
+
+        if self.p is None:
+            sq_mean = torch.sum(x.pow(2), dim=(2, 3), keepdim=True) / num_spatial
+            rms = torch.sqrt(sq_mean + self.eps)
+        else:
+            k = math.ceil(num_spatial * self.p)
+            x_flat = x.reshape(batch_size, channels, num_spatial)
+            x_partial = x_flat[:, :, :k]
+            sq_mean = torch.sum(x_partial.pow(2), dim=-1, keepdim=True) / k
+            rms = torch.sqrt(sq_mean + self.eps).unsqueeze(-1)
+
+        out = (x / rms) * self.g + self.b
+        return out
+
+
+class RMSNormGRUCell(nn.Module):
+    """GRU cell equipped with RMSNorm (or pRMSNorm) on gate projections.
+
+    Reflects the paper's RNNSearch and Order-Embedding GRU placements. Exact
+    joint projection normalization (3 * hidden_size) with per-projection gain
+    and bias is an explicit assumption because the paper describes RNN
+    normalization sites at a high level.
+
+    Computes statistics independently per sequence step and batch item with no
+    cross-batch dependencies.
+    """
+
+    def __init__(
+        self,
+        input_size: int,
+        hidden_size: int,
+        p: Optional[float] = None,
+        eps: float = 0.0,
+    ) -> None:
+        """Initialize RMSNormGRUCell.
+
+        Args:
+            input_size: Dimension of input vector ``x``.
+            hidden_size: Dimension of hidden state ``h``.
+            p: If provided, uses pRMSNorm with ratio ``p``; otherwise RMSNorm.
+            eps: Optional epsilon passed to normalization layers (default 0.0).
+        """
+        super().__init__()
+        self.input_size = input_size
+        self.hidden_size = hidden_size
+
+        proj_size = 3 * hidden_size
+        self.x2h = nn.Linear(input_size, proj_size, bias=False)
+        self.h2h = nn.Linear(hidden_size, proj_size, bias=False)
+
+        if p is not None:
+            self.norm_x: nn.Module = pRMSNorm(
+                proj_size, p=p, eps=eps, use_bias=True
+            )
+            self.norm_h: nn.Module = pRMSNorm(
+                proj_size, p=p, eps=eps, use_bias=True
+            )
+        else:
+            self.norm_x = RMSNorm(proj_size, eps=eps, use_bias=True)
+            self.norm_h = RMSNorm(proj_size, eps=eps, use_bias=True)
+
+    def forward(self, x: torch.Tensor, h: torch.Tensor) -> torch.Tensor:
+        """Compute one GRU timestep with RMSNorm/pRMSNorm on projections.
+
+        Tensor shapes:
+            Input x: (B, input_size)
+            Input hidden state h: (B, hidden_size)
+            x_proj, h_proj: (B, 3 * hidden_size)
+            Gate chunks x_r, x_z, x_n, h_r, h_z, h_n: (B, hidden_size)
+            r, z, n: (B, hidden_size)
+            Output h_next: (B, hidden_size)
+        """
+        x_proj = self.norm_x(self.x2h(x))
+        h_proj = self.norm_h(self.h2h(h))
+
+        x_r, x_z, x_n = x_proj.chunk(3, dim=-1)
+        h_r, h_z, h_n = h_proj.chunk(3, dim=-1)
+
+        r = torch.sigmoid(x_r + h_r)
+        z = torch.sigmoid(x_z + h_z)
+        n = torch.tanh(x_n + r * h_n)
+        h_next = (1.0 - z) * n + z * h
+        return h_next
+
+
+class OrderEmbeddingGRUEncoder(nn.Module):
+    """GRU-based sentence encoder for the order-embedding (OE) model (Sec. A.3).
+
+    Uses a word embedding layer (default size 300) followed by an
+    ``RMSNormGRUCell`` (default hidden size 1024), configurable with pRMSNorm
+    (default ``p=0.0625`` for NLP experiments) or full RMSNorm (``p=None``).
+    Normalization operates per sequence with no cross-batch dependencies,
+    supporting variable-length sequence encoding via ``lengths``.
+    """
+
+    def __init__(
+        self,
+        vocab_size: int,
+        embedding_dim: int = 300,
+        hidden_size: int = 1024,
+        p: Optional[float] = 0.0625,
+        eps: float = 0.0,
+    ) -> None:
+        """Initialize OrderEmbeddingGRUEncoder.
+
+        Args:
+            vocab_size: Number of tokens in vocabulary.
+            embedding_dim: Word embedding dimension (default 300).
+            hidden_size: GRU hidden state dimension (default 1024).
+            p: Optional pRMSNorm ratio (default 0.0625; pass None for RMSNorm).
+            eps: Optional epsilon passed to normalization layers (default 0.0).
+        """
+        super().__init__()
+        self.hidden_size = hidden_size
+        self.embedding = nn.Embedding(vocab_size, embedding_dim)
+        self.gru_cell = RMSNormGRUCell(
+            embedding_dim, hidden_size, p=p, eps=eps
+        )
+
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        lengths: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """Encode token ID sequences into final hidden representations.
+
+        Tensor shapes:
+            Input input_ids: (B, T) integer token IDs
+            Optional lengths: (B,) integer sequence lengths in 1..T
+            emb: (B, T, embedding_dim)
+            h per timestep: (B, hidden_size)
+            outputs: (B, T, hidden_size)
+            Output final_h: (B, hidden_size)
+        """
+        emb = self.embedding(input_ids)
+        batch_size, seq_len, _ = emb.shape
+        h = emb.new_zeros(batch_size, self.hidden_size)
+
+        if seq_len == 0:
+            return h
+
+        step_outputs = []
+        for t in range(seq_len):
+            h = self.gru_cell(emb[:, t, :], h)
+            step_outputs.append(h)
+
+        outputs = torch.stack(step_outputs, dim=1)
+
+        if lengths is not None:
+            idx = (
+                (lengths - 1)
+                .clamp(min=0)
+                .view(batch_size, 1, 1)
+                .expand(batch_size, 1, self.hidden_size)
+            )
+            final_h = outputs.gather(dim=1, index=idx).squeeze(1)
+        else:
+            final_h = h
+
+        return final_h
+
+
+if __name__ == "__main__":
+    torch.manual_seed(0)
+
+    # Primary RMSNorm validation harness (matches Transformer/RNNSearch d=512).
+    model = RMSNorm(d=512, eps=0.0, use_bias=False)
+    x = torch.randn(4, 16, 512, requires_grad=True)
+    out = model(x)
+    out.sum().backward()
+    print(f"RMSNorm output shape: {tuple(out.shape)}")
+
+    assert out.shape == (4, 16, 512)
+    assert x.grad is not None and torch.isfinite(x.grad).all()
+    assert model.g.grad is not None and torch.isfinite(model.g.grad).all()
+
+    # Verify sqrt(d)-scaled unit sphere property when gain is all ones.
+    l2_norms = out.detach().norm(p=2, dim=-1)
+    expected_norm = math.sqrt(512)
+    assert torch.allclose(
+        l2_norms, torch.full_like(l2_norms, expected_norm), atol=1e-4
+    )
+
+    # Verify exact positive-scale invariance: RMSNorm(3.5 * x) == RMSNorm(x).
+    with torch.no_grad():
+        out_scaled = model(x.detach() * 3.5)
+        assert torch.allclose(out_scaled, out.detach(), atol=1e-5)
+
+    # Companion smoke check: pRMSNorm(512, p=0.0625) with k = ceil(512 * 0.0625) = 32.
+    prms = pRMSNorm(d=512, p=0.0625, eps=0.0, use_bias=False)
+    assert prms.k == 32
+    p_out = prms(x.detach())
+    assert p_out.shape == (4, 16, 512)
+    assert torch.allclose(prms(x.detach() * 2.5), p_out, atol=1e-5)
+
+    # Companion smoke check: RMSNormFeedForwardLayer invariance & gradient scaling.
+    ff = RMSNormFeedForwardLayer(256, 512, activation=nn.ReLU())
+    ff_x = torch.randn(4, 256)
+    delta = 4.0
+    ff_out = ff(ff_x)
+    assert ff_out.shape == (4, 512)
+
+    ff_scaled = RMSNormFeedForwardLayer(256, 512, activation=nn.ReLU())
+    with torch.no_grad():
+        ff_scaled.linear.weight.copy_(ff.linear.weight * delta)
+        ff_scaled.norm.g.copy_(ff.norm.g)
+        ff_scaled.bias.copy_(ff.bias)
+    assert torch.allclose(ff_scaled(ff_x), ff_out, atol=1e-5)
+
+    # Check dL/dW scales by 1/delta under W' = delta * W for fixed upstream dL/dv.
+    ff.zero_grad()
+    ff_scaled.zero_grad()
+    upstream = torch.randn(4, 512)
+    v1 = ff.norm(ff.linear(ff_x)) + ff.bias
+    v2 = ff_scaled.norm(ff_scaled.linear(ff_x)) + ff_scaled.bias
+    (v1 * upstream).sum().backward()
+    (v2 * upstream).sum().backward()
+    assert torch.allclose(
+        ff_scaled.linear.weight.grad,
+        ff.linear.weight.grad / delta,
+        atol=1e-5,
+        rtol=1e-4,
+    )
+
+    # Companion smoke check: SpatialRMSNorm2d(64, p=0.125) on NCHW tensor.
+    spatial_norm = SpatialRMSNorm2d(num_channels=64, p=0.125, eps=0.0)
+    img = torch.randn(2, 64, 16, 16)
+    spatial_out = spatial_norm(img)
+    assert spatial_out.shape == (2, 64, 16, 16)
+
+    # Companion smoke check: RMSNormGRUCell(300, 1024, p=0.0625).
+    gru_cell = RMSNormGRUCell(input_size=300, hidden_size=1024, p=0.0625)
+    step_x = torch.randn(3, 300)
+    step_h = torch.zeros(3, 1024)
+    h_next = gru_cell(step_x, step_h)
+    assert h_next.shape == (3, 1024)
+
+    # Companion smoke check: OrderEmbeddingGRUEncoder on variable-length sequences.
+    encoder = OrderEmbeddingGRUEncoder(
+        vocab_size=1000, embedding_dim=300, hidden_size=1024, p=0.0625
+    )
+    token_ids = torch.randint(0, 1000, (3, 10))
+    lengths = torch.tensor([10, 6, 4])
+    sent_emb = encoder(token_ids, lengths=lengths)
+    assert sent_emb.shape == (3, 1024)
+    assert torch.isfinite(sent_emb).all()
+    print("All smoke checks passed.")

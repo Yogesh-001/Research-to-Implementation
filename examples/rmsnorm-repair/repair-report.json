@@ -1,0 +1,29 @@
+{
+  "status": "repaired_unverified",
+  "original_candidate_sha256": "4358fc6f773a8686a6633979f4a67fd0d9c5dcdb7ac933afe247461e99dc3bda",
+  "source_pdf_sha256": "a38ab771022fc10525d2b6b23de40307b2ca7b2bf463f5219da6a0ba1c41225f",
+  "validation_report": "extended-validation.json",
+  "original_checks": {
+    "passed": 6,
+    "total": 9
+  },
+  "failed_checks": [
+    "gru_default_epsilon_zero_hidden",
+    "encoder_default_epsilon_variable_lengths",
+    "gru_default_epsilon_gradients"
+  ],
+  "model": "gemini-helium",
+  "executed": false,
+  "mathematically_verified": false,
+  "repaired_candidate_sha256": "68466d775a3d43d4c0226a3448796eb232c6792bc0048501d51773a8081cf12a",
+  "engineering_assumptions": [
+    "Default eps=1e-6 on RMSNormGRUCell and OrderEmbeddingGRUEncoder is an explicit engineering stability choice (not specified in Zhang & Sennrich, NeurIPS 2019) to prevent 0/0 NaN outputs and nonfinite gradients under standard zero-initialized GRU hidden states where bias-free h2h(0) == 0. Callers may still explicitly pass eps=0.0.",
+    "Default eps=0.0 is intentionally preserved on RMSNorm, pRMSNorm, RMSNormFeedForwardLayer, and SpatialRMSNorm2d to remain verbatim faithful to Eq. (4), Eq. (5), and the pRMSNorm formulation in the paper."
+  ],
+  "edit_reasons": [
+    "Document the engineering stability default eps=1e-6 on recurrent modules while preserving eps=0.0 on the core paper-faithful normalization modules.",
+    "Fix gru_default_epsilon_zero_hidden and gru_default_epsilon_gradients: with default eps=0.0 and bias-free self.h2h, passing h=0 produces h2h(0)=0 and norm_h(0)=0/sqrt(0)=NaN, causing nonfinite outputs and gradients. Changing the default to eps=1e-6 keeps outputs and gradients finite while still allowing explicit eps=0.0.",
+    "Fix encoder_default_epsilon_variable_lengths: OrderEmbeddingGRUEncoder.forward initializes h to all zeros via emb.new_zeros, so passing default eps=0.0 to RMSNormGRUCell caused NaN on timestep 0. Matching the default eps=1e-6 ensures finite outputs and gradients while still allowing explicit eps=0.0.",
+    "Strengthen the self-test smoke check for RMSNormGRUCell to verify finite outputs and gradients with a zero-initialized hidden state, matching the failure mode that previously went undetected."
+  ]
+}

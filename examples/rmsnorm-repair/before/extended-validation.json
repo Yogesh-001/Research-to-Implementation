@@ -1,0 +1,77 @@
+{
+  "candidate": "implementation.py.txt",
+  "candidate_sha256": "4358fc6f773a8686a6633979f4a67fd0d9c5dcdb7ac933afe247461e99dc3bda",
+  "torch_version": "2.16.0+cpu",
+  "execution": "manual_trusted_local_not_isolated",
+  "status": "targeted_checks_failed",
+  "passed": 6,
+  "total": 9,
+  "checks": [
+    {
+      "name": "prmsnorm_paper_reference",
+      "passed": true,
+      "detail": {
+        "selected_elements": 5,
+        "max_absolute_errors": {
+          "0.0": 0.0,
+          "1e-06": 0.0
+        }
+      }
+    },
+    {
+      "name": "rmsnorm_scalar_reference",
+      "passed": true,
+      "detail": {
+        "max_absolute_error": 0.0
+      }
+    },
+    {
+      "name": "prmsnorm_full_fraction",
+      "passed": true,
+      "detail": {
+        "max_absolute_error": 0.0
+      }
+    },
+    {
+      "name": "normalization_input_gradients",
+      "passed": true,
+      "detail": "Finite-difference input gradient checks passed for both modules"
+    },
+    {
+      "name": "normalization_zero_with_positive_epsilon",
+      "passed": true,
+      "detail": "Both outputs finite and zero with explicit positive epsilon"
+    },
+    {
+      "name": "gru_default_epsilon_zero_hidden",
+      "passed": false,
+      "detail": "Zero hidden-state step: shape=(2, 16), finite=False",
+      "error_type": "AssertionError"
+    },
+    {
+      "name": "gru_positive_epsilon_zero_hidden",
+      "passed": true,
+      "detail": {
+        "finite": true,
+        "shape": [
+          2,
+          16
+        ]
+      }
+    },
+    {
+      "name": "encoder_default_epsilon_variable_lengths",
+      "passed": false,
+      "detail": "Default encoder: shape=(2, 16), finite=False",
+      "error_type": "AssertionError"
+    },
+    {
+      "name": "gru_default_epsilon_gradients",
+      "passed": false,
+      "detail": "Default recurrent forward produced nonfinite output",
+      "error_type": "AssertionError"
+    }
+  ],
+  "profile": "extended",
+  "scope": "RMSNorm candidate-specific forward, input gradient and zero-state checks; not comprehensive mathematical verification"
+}
