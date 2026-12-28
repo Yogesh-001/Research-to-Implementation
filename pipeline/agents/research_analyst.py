@@ -2,6 +2,7 @@
 
 import json
 from config import get_openai_client, get_model_name
+from pipeline.api_transport import request_chat_completion
 from pipeline.contracts import json_object, require_specs, request_error
 from pipeline.source_contract import paper_content
 
@@ -64,7 +65,7 @@ unspecified, list it in assumptions; do not claim it is required by the paper.
             content.append({"type": "text", "text": "A prior extraction needs correction. Return a complete revised specification, not a patch. Make the smallest source-supported corrections to resolve the review findings; retain correct facts, variants, source IDs and existing fact IDs where possible. Recheck the actual source rather than blindly following reviewer claims. Clarify conditions on theoretical claims without turning them into implementation constraints. Do not introduce unrelated proofs or baselines:\n" +
                             json.dumps(feedback, ensure_ascii=False)})
         try:
-            response = self.client.chat.completions.create(
+            response = request_chat_completion(self.client, "Research Analyst",
                 model=self.model,
                 messages=[{"role": "system", "content": system_prompt},
                           {"role": "user", "content": content}],
@@ -75,3 +76,4 @@ unspecified, list it in assumptions; do not claim it is required by the paper.
         except Exception as exc:
             raise request_error("Research Analyst", exc) from None
         return require_specs(json_object(raw, "Research Analyst"))
+

@@ -17,6 +17,10 @@ def request_error(stage, exc):
     detail = type(exc).__name__
     if isinstance(status, int):
         detail += f" (HTTP {status})"
+        if status == 429:
+            detail += "; rate limited; check quota before resuming"
+        elif status in (500, 502, 503, 504):
+            detail += "; provider unavailable; resume when service recovers"
     return StageError(stage, f"request or dependency failed: {detail}")
 
 
@@ -85,3 +89,4 @@ def require_code(code, blueprint=None):
         if not expected.issubset(classes):
             raise StageError(stage, "missing classes declared in blueprint")
     return code
+

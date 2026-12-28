@@ -1,5 +1,6 @@
-"""Resume is restricted to compatible, locally grounded, unreviewed checkpoints."""
+"""Resume only compatible local checkpoints and revalidate the research contract."""
 import copy
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -7,8 +8,8 @@ import unittest
 
 from pipeline.checkpoints import load_extraction_checkpoint, load_resume_checkpoint
 from pipeline.contracts import StageError
-from pipeline.source_contract import source_index, validate_review, revision_feedback
-from test_source_contract import ANCHORED_SPECS, PAGES, REVIEW
+from pipeline.source_contract import source_index, validate_review, revision_feedback, validate_grounded_specs, bind_research_contract
+from test_source_contract import ANCHORED_SPECS, PAGES, REVIEW, GROUNDED_BLUEPRINT
 
 
 class CheckpointTests(unittest.TestCase):
@@ -113,4 +114,64 @@ class CheckpointTests(unittest.TestCase):
         self.write("report.json", self.previous)
         self.write("specs-attempt-2.json", ANCHORED_SPECS)
         with self.assertRaises(StageError):
+            load_resume_checkpoint(self.directory, self.current, self.index, PAGES)
+
+
+
+    def accepted(self, blueprint=False, manifest=True):
+        grounded = validate_grounded_specs(ANCHORED_SPECS, PAGES, require_source_ids=True)
+        review = validate_review(REVIEW, grounded, PAGES, require_source_ids=True)
+        self.previous["specification_review"] = "model_review_accepted"
+        self.previous["specification_attempts"][0]["status"] = "model_review_accepted"
+        self.write("review-attempt-1.json", review)
+        self.write("specs.json", grounded)
+        self.write("spec-review.json", review)
+        if blueprint:
+            self.write("blueprint.json", bind_research_contract(copy.deepcopy(GROUNDED_BLUEPRINT), grounded))
+        if manifest:
+            self.previous["checkpoint_sha256"] = {
+                path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in self.directory.glob("*.json") if path.name != "report.json"
+            }
+        self.write("report.json", self.previous)
+
+    def test_accepted_review_resume(self):
+        self.accepted()
+        plan = load_resume_checkpoint(self.directory, self.current, self.index, PAGES)
+        self.assertEqual(plan.mode, "accepted_review")
+        self.assertEqual(plan.review["status"], "model_review_accepted")
+        self.assertIsNone(plan.blueprint)
+
+    def test_accepted_blueprint_resume(self):
+        self.accepted(blueprint=True)
+        plan = load_resume_checkpoint(self.directory, self.current, self.index, PAGES)
+        self.assertEqual(plan.mode, "accepted_blueprint")
+        self.assertEqual(plan.blueprint["research_contract"]["facts"], plan.specs["facts"])
+
+    def test_changed_blueprint_digest_rejected(self):
+        self.accepted(blueprint=True)
+        self.write("blueprint.json", GROUNDED_BLUEPRINT)
+        with self.assertRaisesRegex(StageError, "digest mismatch"):
+            load_resume_checkpoint(self.directory, self.current, self.index, PAGES)
+
+    def test_legacy_blueprint_missing_research_contract_rejected(self):
+        self.accepted(blueprint=True, manifest=False)
+        self.write("blueprint.json", GROUNDED_BLUEPRINT)
+        with self.assertRaisesRegex(StageError, "research contract"):
+            load_resume_checkpoint(self.directory, self.current, self.index, PAGES)
+
+    def test_unaccepted_review_cannot_be_promoted_by_report(self):
+        self.accepted(manifest=False)
+        self.write("review-attempt-1.json", {**REVIEW, "issues": [
+            {"description": "Unresolved scope"}
+        ]})
+        with self.assertRaisesRegex(StageError, "not accepted"):
+            load_resume_checkpoint(self.directory, self.current, self.index, PAGES)
+
+    def test_accepted_spec_files_must_agree(self):
+        self.accepted(manifest=False)
+        altered = validate_grounded_specs(ANCHORED_SPECS, PAGES, require_source_ids=True)
+        altered["facts"][0]["statement"] = "changed"
+        self.write("specs.json", altered)
+        with self.assertRaisesRegex(StageError, "differ"):
             load_resume_checkpoint(self.directory, self.current, self.index, PAGES)

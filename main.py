@@ -26,7 +26,7 @@ def main():
     parser = argparse.ArgumentParser(description="Generate an unverified implementation candidate from a research PDF.")
     parser.add_argument("pdf_path")
     parser.add_argument("--image-pages", default="", help="Optional comma-separated PDF pages to render (maximum 3); default text-only.")
-    parser.add_argument("--resume", type=Path, metavar="RUN_DIR", help="Resume locally checked extraction or a completed review awaiting its revision, with the same PDF, model and image pages.")
+    parser.add_argument("--resume", type=Path, metavar="RUN_DIR", help="Resume the latest compatible extraction, accepted review or blueprint with the same PDF, model and image pages.")
     args = parser.parse_args()
     try:
         image_pages = parse_image_pages(args.image_pages)
@@ -38,7 +38,7 @@ def main():
 
     # CLI callback function
     def log_callback(agent: str, msg: str):
-        print(f"[{agent}] {msg}")
+        print(f"[{agent}] {msg}", flush=True)
 
     try:
         orchestrator = ResearchToCodeOrchestrator(log_callback=log_callback)
@@ -58,6 +58,9 @@ def main():
         
         print(f"  Report:             {state.report_path.resolve()}")
             
+    except KeyboardInterrupt:
+        print("\nPipeline interrupted; see the saved run directory for any completed checkpoint.")
+        sys.exit(130)
     except StageError as e:
         print(f"\nPipeline stopped: {e}")
         sys.exit(1)

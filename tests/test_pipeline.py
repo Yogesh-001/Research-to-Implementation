@@ -194,3 +194,77 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(calls, 1)
         self.assertEqual(len(report["specification_attempts"]), 1)
         self.assertTrue(report["specification_attempts"][0]["reused_review"])
+
+
+    def test_resume_after_architect_failure_reuses_review(self):
+        self._resume_after_stage_failure("architect")
+
+    def test_resume_after_codegen_failure_reuses_blueprint(self):
+        self._resume_after_stage_failure("engineer")
+
+    def test_ctrl_c_persists_checkpoint_for_resume(self):
+        self._resume_after_stage_failure("engineer", interrupted=True)
+
+    def _resume_after_stage_failure(self, failing_stage, interrupted=False):
+        import pipeline.orchestrator as module
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            module, "OUTPUT_DIR", Path(directory)
+        ), patch.object(module, "ResearchAnalystAgent") as analyst, patch.object(
+            module, "SpecificationReviewerAgent"
+        ) as reviewer, patch.object(module, "SoftwareArchitectAgent") as architect, patch.object(
+            module, "CodeEngineerAgent"
+        ) as engineer, patch.object(module, "PDFIngestion") as pdf:
+            source = Path(directory) / "paper.pdf"
+            source.write_bytes(b"synthetic test document")
+            analyst.return_value.analyze_paper.return_value = copy.deepcopy(ANCHORED_SPECS)
+            reviewer.return_value.request_review.return_value = json.dumps(REVIEW)
+            architect.return_value.design_blueprint.return_value = copy.deepcopy(GROUNDED_BLUEPRINT)
+            engineer.return_value.generate_code.return_value = CODE
+            pdf.return_value.__enter__.return_value.get_ingestion_payload.return_value = {
+                "pages": PAGES, "page_images": [], "image_pages": [], "page_count": len(PAGES)
+            }
+            failed = (architect.return_value.design_blueprint if failing_stage == "architect"
+                      else engineer.return_value.generate_code)
+            failed.side_effect = KeyboardInterrupt() if interrupted else StageError("Mock", "HTTP 503")
+            orchestrator = module.ResearchToCodeOrchestrator(log_callback=MagicMock())
+            with self.assertRaises(KeyboardInterrupt if interrupted else StageError):
+                orchestrator.run(source)
+            old = next(Path(directory).glob("*/report.json"))
+            old_bytes = old.read_bytes()
+            report = json.loads(old_bytes)
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["specification_review"], "model_review_accepted")
+            self.assertTrue(report["checkpoint_sha256"]["spec-review.json"])
+            failed.side_effect = None
+            for agent in (analyst, reviewer, architect, engineer):
+                agent.return_value.reset_mock()
+            state = orchestrator.run(source, resume_from=old.parent)
+            new_report = json.loads(state.report_path.read_text(encoding="utf-8"))
+            self.assertEqual(new_report["status"], "generated_unverified")
+            self.assertEqual(new_report["resume_mode"], "accepted_review" if failing_stage == "architect"
+                             else "accepted_blueprint")
+            self.assertFalse(new_report["mathematically_verified"])
+            analyst.return_value.analyze_paper.assert_not_called()
+            reviewer.return_value.request_review.assert_not_called()
+            if failing_stage == "architect":
+                architect.return_value.design_blueprint.assert_called_once()
+            else:
+                architect.return_value.design_blueprint.assert_not_called()
+            engineer.return_value.generate_code.assert_called_once()
+            self.assertEqual(old.read_bytes(), old_bytes)
+
+    def test_clients_disable_sdk_retries_and_set_timeout(self):
+        import config
+        with patch.dict("os.environ", {
+            "OPENAI_API_KEY": "test-key", "AZURE_OPENAI_API_KEY": "test-key",
+            "AZURE_OPENAI_ENDPOINT": "https://example.invalid",
+            "LLM_REQUEST_TIMEOUT_SECONDS": "120"
+        }), patch.object(config, "OpenAI") as openai, patch.object(config, "AzureOpenAI") as azure:
+            with patch.object(config, "MODEL_PROVIDER", "openai"):
+                config.get_openai_client()
+                self.assertEqual(openai.call_args.kwargs["max_retries"], 0)
+                self.assertEqual(openai.call_args.kwargs["timeout"], 120)
+            with patch.object(config, "MODEL_PROVIDER", "azure"):
+                config.get_openai_client()
+                self.assertEqual(azure.call_args.kwargs["max_retries"], 0)
+                self.assertEqual(azure.call_args.kwargs["timeout"], 120)

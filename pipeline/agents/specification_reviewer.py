@@ -2,6 +2,7 @@
 
 import json
 from config import get_openai_client, get_model_name
+from pipeline.api_transport import request_chat_completion
 from pipeline.contracts import json_object, request_error
 from pipeline.source_contract import paper_content, validate_review
 
@@ -61,7 +62,7 @@ review, never a claim of mathematical or runtime verification.
         if feedback:
             content.append({"type": "text", "text": "Previous review failed machine-readable format validation. Return a complete corrected JSON review with all fact checks, keeping conclusions grounded in the source:\n" + json.dumps(feedback, ensure_ascii=False)})
         try:
-            response = self.client.chat.completions.create(
+            response = request_chat_completion(self.client, "Specification Reviewer",
                 model=self.model,
                 messages=[{"role": "system", "content": prompt},
                           {"role": "user", "content": content}],
@@ -77,4 +78,5 @@ review, never a claim of mathematical or runtime verification.
         """Direct caller convenience; orchestration preserves raw responses first."""
         raw = self.request_review(specs, pages, page_images, image_pages=image_pages)
         return validate_review(json_object(raw, "Specification Reviewer"), specs, pages, require_source_ids=True)
+
 

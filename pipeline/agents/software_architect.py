@@ -7,6 +7,7 @@ import json
 from typing import Dict, Any, List
 from config import get_openai_client, get_model_name
 from pipeline.knowledge_base import KnowledgeBase
+from pipeline.api_transport import request_chat_completion
 from pipeline.contracts import StageError, json_object, require_specs, require_blueprint, request_error
 from pipeline.source_contract import bind_research_contract
 
@@ -82,7 +83,7 @@ class SoftwareArchitectAgent:
         )
 
         try:
-            response = self.client.chat.completions.create(
+            response = request_chat_completion(self.client, "Software Architect",
                 model=self.model,
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -95,3 +96,4 @@ class SoftwareArchitectAgent:
         except Exception as exc:
             raise request_error("Software Architect", exc) from None
         return bind_research_contract(json_object(raw_content, "Software Architect"), specs)
+

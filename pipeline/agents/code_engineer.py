@@ -6,6 +6,7 @@ Generates complete, runnable PyTorch implementations from blueprints, and perfor
 import json
 from typing import Dict, Any
 from config import get_openai_client, get_model_name
+from pipeline.api_transport import request_chat_completion
 from pipeline.contracts import require_blueprint, require_code, request_error
 
 class CodeEngineerAgent:
@@ -41,7 +42,7 @@ class CodeEngineerAgent:
         )
 
         try:
-            response = self.client.chat.completions.create(
+            response = request_chat_completion(self.client, "Code Engineer",
                 model=self.model,
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -83,7 +84,7 @@ class CodeEngineerAgent:
         )
 
         try:
-            response = self.client.chat.completions.create(
+            response = request_chat_completion(self.client, "Code Engineer repair",
                 model=self.model,
                 messages=[
                     {"role": "system", "content": system_prompt},

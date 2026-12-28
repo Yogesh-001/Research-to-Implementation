@@ -70,13 +70,33 @@ The unit tests include a pRMSNorm regression fixture, source-anchor and review-c
 & ".\.venv\Scripts\python.exe" -m streamlit run app.py
 ```
 
-If a run fails after successful local grounding or after a review requests a revision, resume the saved checkpoint:
+If a run stops or is interrupted after a checkpoint has been written, resume from that run:
 
 ```powershell
 & ".\.venv\Scripts\python.exe" main.py path/to/research-paper.pdf --resume output/FAILED_RUN_ID
+# Include the original --image-pages value if used.
 ```
 
-Use the same configured model, source PDF and optional image page selection. Resume checks the source hash, exact source index and extraction contract, and starts a new output directory without modifying old artifacts. If the local extraction was grounded but review was interrupted, review runs again. If a completed first review requested a revision, resume reuses its recorded findings and starts the remaining extraction attempt directly; the revised specification must still pass review. It does not resume from an accepted review or code generation checkpoint, or bypass the two-extraction-attempt limit.
+Use the same configured model, source PDF and optional image page selection. Resume checks the source hash, exact source index, extraction contract and (for new runs) checkpoint file digests. It creates a new run directory, leaving the original unchanged. It can resume from:
+ 
+- Locally validated extraction: rerun the source reviewer.
+- Completed first review requesting revision: continue the remaining extraction attempt with its findings.
+- Accepted review: revalidate the recorded review and proceed to architecture design.
+- Completed blueprint: check its fact coverage and exact research contract, then proceed to code generation.
+
+An interrupted run without a completed extraction requires a fresh run. A blocked specification cannot be resumed to bypass the review or two-extraction-attempt limit. Checkpoint hashes detect accidental edits, not malicious tampering by someone who can also edit the report. Only resume your own trusted run folders. Switching models requires a fresh run; there is no automatic model/provider fallback.
+
+### API timeouts and retry policy
+
+All agent and manual repair requests use the same transport settings. Configure in `.env` or your shell:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LLM_REQUEST_TIMEOUT_SECONDS` | 180 | Per-operation HTTP I/O timeout, not a whole-run wall-clock deadline (10–600 seconds). |
+| `LLM_TRANSIENT_RETRIES` | 1 | Extra attempts for temporary HTTP 500/502/503/504 or connection failures (0–2). |
+| `LLM_RETRY_DELAY_SECONDS` | 5 | Base backoff in seconds (0–30); long or unsupported Retry-After values stop instead of waiting indefinitely. |
+
+SDK automatic retries are disabled to avoid stacked retry loops. Each run report records the active transport policy. The terminal prints the stage, request attempt, elapsed time and retry outcome without logging keys, request bodies, headers or raw provider error messages. HTTP 429 and timeouts stop without automatic resend; check quota or service health before using `--resume`. HTTP I/O timeouts do not bound document parsing, retrieval downloads, or total runtime. A Ctrl+C interruption records the failed stage and preserves completed checkpoints where possible.
 
 CLI exit code 0 means generation completed; inspect `report.json` for verification status. Use a real architecture paper for substantive testing; the bundled hackathon blueprint is a component smoke-test input, not an architecture paper.
 
@@ -112,9 +132,10 @@ candidate code.
 
 ## Manual evidence-driven repair
 
-With a saved failed targeted validation report, run `python -m pipeline.repair_candidate output/RUN_ID --validation-report output/RUN_ID/targeted-validation.json`. It checks the original digest and saved test verdicts, makes one model request for bounded exact edits, and saves a new unverified candidate with a diff and assumptions. A previously rejected proposal can be reviewed and replayed offline with explicit approval for a named private helper's optional parameter extension; see [RoPE validation notes](docs/v2-rope-benchmark.md). The repaired candidate is never executed by the repair command; review it before manual retesting.
+With a saved failed targeted validation report, run `python -m pipeline.repair_candidate output/RUN_ID --validation-report output/RUN_ID/targeted-validation.json`. It checks the original digest and saved test verdicts, makes one logical model request (subject to the bounded transport retry policy) for bounded exact edits, and saves a new unverified candidate with a diff and assumptions. A previously rejected proposal can be reviewed and replayed offline with explicit approval for a named private helper's optional parameter extension; see [RoPE validation notes](docs/v2-rope-benchmark.md). The repaired candidate is never executed by the repair command; review it before manual retesting.
 
 ## V2 development
 
 See [baseline findings and remaining work](docs/v2-baseline.md). See [milestone 2 source review](docs/v2-source-review.md) and [source-anchor follow-up](docs/v2-source-anchors.md). See [review recovery](docs/v2-review-recovery.md) for the recovery behavior. The second evaluation targets [RoPE](docs/v2-rope-benchmark.md). Automatic candidate execution still requires a genuinely isolated runtime.
+
 

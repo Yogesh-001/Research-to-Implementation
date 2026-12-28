@@ -1,4 +1,4 @@
-"""Manually requested one-request repair or offline replay of a saved proposal.
+"""Manually requested one-logical-request repair or offline replay of a saved proposal.
 
 Consumes a saved independent benchmark report tied to the original source
 digest. Proposes bounded exact-text edits to source; never executes generated
@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 
+from pipeline.api_transport import request_chat_completion
 from pipeline.contracts import StageError, json_object, require_blueprint, require_code, request_error
 
 STAGE = "Candidate Repair"
@@ -220,7 +221,7 @@ Do not claim runtime verification: the revised code will be independently retest
 
 def generate_proposal(client, model, payload):
     try:
-        response = client.chat.completions.create(
+        response = request_chat_completion(client, "Candidate Repair",
             model=model,
             messages=[{"role": "system", "content": SYSTEM_PROMPT},
                       {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
@@ -342,7 +343,7 @@ def main():
     parser.add_argument("--validation-report", type=Path,
                         help="Existing independent report; default RUN_DIR/targeted-validation.json")
     parser.add_argument("--attempt-name", default="repair-01",
-                        help="New repair directory name (repair-NN); no automatic retries")
+                        help="New repair directory name (repair-NN); no automatic repair loop")
     parser.add_argument("--reuse-attempt",
                         help="Replay a saved failed repair response from this run; no API request")
     parser.add_argument("--allow-private-helper-extension", action="append", default=[],
@@ -352,7 +353,7 @@ def main():
     if args.reuse_attempt is None:
         from config import get_model_name, get_openai_client
         model = get_model_name()
-        client_factory = lambda: get_openai_client().with_options(max_retries=0, timeout=180)
+        client_factory = get_openai_client
     else:
         model, client_factory = None, None
     try:
@@ -369,4 +370,5 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
