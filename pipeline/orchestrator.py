@@ -27,12 +27,10 @@ class PipelineState:
         self.specs = {}
         self.spec_review = {}
         self.blueprint = {}
-        self.generated_code = ""
         self.final_code = ""
         self.validation_history = []
         self.success = False  # Reserved for independent verification.
         self.status = "pending"
-        self.retries_used = 0
         self.output_path = None
         self.report_path = None
 
@@ -257,8 +255,7 @@ class ResearchToCodeOrchestrator:
             save("report.json", report)
             stage = "Code Engineer"
             self._log(stage, "Generating PyTorch candidate from the grounded contract...")
-            state.generated_code = self.engineer.generate_code(state.blueprint)
-            state.final_code = state.generated_code
+            state.final_code = self.engineer.generate_code(state.blueprint)
             stage = "Validation Critic"
             self._log(stage, "Checking structure without executing the candidate...")
             result = self.critic.validate_code(state.final_code, state.blueprint)

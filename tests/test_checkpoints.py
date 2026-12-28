@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from pipeline.checkpoints import load_extraction_checkpoint, load_resume_checkpoint
+from pipeline.checkpoints import load_resume_checkpoint
 from pipeline.contracts import StageError
 from pipeline.source_contract import source_index, validate_review, revision_feedback, validate_grounded_specs, bind_research_contract
 from test_source_contract import ANCHORED_SPECS, PAGES, REVIEW, GROUNDED_BLUEPRINT
@@ -37,12 +37,13 @@ class CheckpointTests(unittest.TestCase):
         (self.directory / name).write_text(json.dumps(data), encoding="utf-8")
 
     def load(self):
-        return load_extraction_checkpoint(self.directory, self.current, self.index, PAGES)
+        return load_resume_checkpoint(self.directory, self.current, self.index, PAGES)
 
     def test_valid_historical_extraction_checkpoint(self):
-        attempt, grounded = self.load()
-        self.assertEqual(attempt, 1)
-        self.assertEqual(grounded["facts"][0]["source"]["quote"], PAGES[1])
+        plan = self.load()
+        self.assertEqual(plan.mode, "grounded_extraction")
+        self.assertEqual(plan.attempt, 1)
+        self.assertEqual(plan.specs["facts"][0]["source"]["quote"], PAGES[1])
 
     def test_different_pdf_model_or_image_selection_rejected(self):
         for field, value in (("source_sha256", "other"), ("model", "other"), ("rendered_pdf_pages", [2])):

@@ -4,11 +4,11 @@ Combines research specs and RAG patterns from ChromaDB to produce a structured J
 """
 
 import json
-from typing import Dict, Any, List
+from typing import Dict, Any
 from config import get_openai_client, get_model_name
 from pipeline.knowledge_base import KnowledgeBase
 from pipeline.api_transport import request_chat_completion
-from pipeline.contracts import StageError, json_object, require_specs, require_blueprint, request_error
+from pipeline.contracts import StageError, json_object, require_specs, request_error
 from pipeline.source_contract import bind_research_contract
 
 class SoftwareArchitectAgent:
@@ -17,7 +17,6 @@ class SoftwareArchitectAgent:
     def __init__(self):
         self.client = get_openai_client()
         self.model = get_model_name()
-        self.kb = KnowledgeBase()
 
     def design_blueprint(self, specs: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -33,10 +32,10 @@ class SoftwareArchitectAgent:
             query_text += f" {comp.get('name', '')} {comp.get('description', '')}"
 
         # Fetch matching RAG patterns
-        patterns = []
         try:
-            self.kb.initialize() # Ensure seeded
-            patterns = self.kb.query(query_text, n_results=3)
+            kb = KnowledgeBase()
+            kb.initialize()
+            patterns = kb.query(query_text, n_results=3)
         except Exception as exc:
             raise request_error("Software Architect retrieval", exc) from None
         if not patterns:

@@ -3,7 +3,6 @@ from unittest.mock import patch
 
 from pipeline.contracts import StageError, json_object, require_specs, require_blueprint, require_code, request_error
 from pipeline.agents.validation_critic import ValidationCriticAgent
-from pipeline.sandbox import CodeSandbox
 
 SPECS = {"model_name": "Demo", "summary": "Demo research module", "mathematical_formulations": [],
          "architectural_components": [{"name": "Demo", "description": "Scale tensor"}]}
@@ -59,11 +58,6 @@ class StageContractTests(unittest.TestCase):
         source = CODE + "\nraise RuntimeError('must never execute')"
         with patch("subprocess.run", side_effect=AssertionError("execution attempted")):
             self.assertEqual(ValidationCriticAgent().validate_code(source, BLUEPRINT)["status"], "generated_unverified")
-
-    def test_subprocess_requires_explicit_trust(self):
-        with patch("subprocess.run", side_effect=AssertionError("execution attempted")):
-            with self.assertRaises(PermissionError):
-                CodeSandbox().execute("print('not run')")
 
     def test_provider_errors_redact_raw_message(self):
         err = request_error("Research Analyst", RuntimeError("secret-key"))

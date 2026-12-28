@@ -31,10 +31,10 @@ the exact offending value is not known. This is not evidence that the
   and the revision was interrupted, resume verifies that saved review and
   continues directly with attempt two. Both prior artifacts are copied into
   the new run and the revised extraction must pass a new review.
-- The current resume feature starts at the extraction checkpoint or the
-  pending-revision checkpoint. It does not resume directly from a later
-  approved review or a generated blueprint, and
-  does not attempt to bypass service quotas or manage billing.
+- Resume now also supports accepted reviews and completed blueprints. It
+  checks artifact digests where recorded, then revalidates the saved research
+  contract and review before continuing. It does not bypass service quotas
+  or manage billing. See the [README](../README.md) for the current commands.
 
 ## Local example
 

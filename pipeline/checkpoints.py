@@ -103,13 +103,3 @@ def load_resume_checkpoint(directory, current_report, current_index, pages):
             return ResumeCheckpoint("accepted_blueprint", attempt, validated, review, blueprint)
         return ResumeCheckpoint("accepted_review", attempt, validated, review)
     return ResumeCheckpoint("grounded_extraction", attempt, validated)
-
-
-def load_extraction_checkpoint(directory, current_report, current_index, pages):
-    """Compatibility helper for callers that only accept an extraction checkpoint."""
-    checkpoint = load_resume_checkpoint(directory, current_report, current_index, pages)
-    if checkpoint.mode != "grounded_extraction":
-        raise StageError(STAGE, "checkpoint has completed review work; use stage-aware resume")
-    return checkpoint.attempt, checkpoint.specs
-
-

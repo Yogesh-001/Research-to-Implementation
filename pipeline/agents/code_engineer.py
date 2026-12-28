@@ -1,6 +1,6 @@
 """
 Node 3: Code Engineer Agent.
-Generates complete, runnable PyTorch implementations from blueprints, and performs self-repair when errors occur.
+Generates PyTorch implementation candidates from reviewed blueprints.
 """
 
 import json
@@ -10,7 +10,7 @@ from pipeline.api_transport import request_chat_completion
 from pipeline.contracts import require_blueprint, require_code, request_error
 
 class CodeEngineerAgent:
-    """Engineer that generates PyTorch code and repairs it based on compiler/critic feedback."""
+    """Generate PyTorch code from the reviewed research contract."""
 
     def __init__(self):
         self.client = get_openai_client()
@@ -61,44 +61,3 @@ class CodeEngineerAgent:
         except Exception as exc:
             raise request_error("Code Engineer", exc) from None
         return require_code(code.strip(), blueprint)
-
-    def repair_code(self, original_code: str, error_feedback: str) -> str:
-        """
-        Takes the failing original code and compiler/test error trace, and repairs the code.
-        """
-        system_prompt = (
-            "You are an expert PyTorch Deep Learning Debugger.\n"
-            "You will be given python code that failed execution and the corresponding error stack trace.\n"
-            "Your job is to fix all compilation or runtime errors and output the complete, corrected code.\n\n"
-            "Rules for code repair:\n"
-            "1. Output ONLY the repaired Python code. No markdown fences. No explanations.\n"
-            "2. Ensure the code is self-contained and retains the test execution block `if __name__ == '__main__':` so it can be re-validated."
-        )
-
-        user_content = (
-            f"--- ORIGINAL FAILING CODE ---\n"
-            f"{original_code}\n\n"
-            f"--- ERROR TRACE ---\n"
-            f"{error_feedback}\n\n"
-            f"Analyze the error, fix the root cause, and output the entire corrected code."
-        )
-
-        try:
-            response = request_chat_completion(self.client, "Code Engineer repair",
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_content}
-                ],
-                temperature=0.1
-            )
-            code = response.choices[0].message.content.strip()
-            if code.startswith("```python"):
-                code = code[9:]
-            elif code.startswith("```"):
-                code = code[3:]
-            if code.endswith("```"):
-                code = code[:-3]
-        except Exception as exc:
-            raise request_error("Code Engineer repair", exc) from None
-        return require_code(code.strip())

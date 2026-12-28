@@ -111,7 +111,7 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(state.specs["facts"][0]["source"]["quote"], PAGES[1])
                 self.assertTrue((state.output_path.parent / "spec-review.json").exists())
                 self.assertTrue(list(state.output_path.parent.glob("review-response-*.txt")))
-                engineer.return_value.repair_code.assert_not_called()
+                engineer.return_value.generate_code.assert_called_once()
             if resume:
                 self.assertEqual((old_run / "report.json").read_bytes(), before)
             if resume == "pending_revision":
@@ -268,3 +268,20 @@ class PipelineTests(unittest.TestCase):
                 config.get_openai_client()
                 self.assertEqual(azure.call_args.kwargs["max_retries"], 0)
                 self.assertEqual(azure.call_args.kwargs["timeout"], 120)
+
+    def test_missing_api_key_rejected_before_client_creation(self):
+        import config
+        with patch.dict("os.environ", {"OPENAI_API_KEY": ""}), patch.object(
+            config, "MODEL_PROVIDER", "openai"
+        ), patch.object(config, "OpenAI") as client:
+            with self.assertRaisesRegex(ValueError, "OPENAI_API_KEY"):
+                config.get_openai_client()
+            client.assert_not_called()
+
+    def test_architect_defers_retrieval_until_design(self):
+        from pipeline.agents.software_architect import SoftwareArchitectAgent
+        with patch("pipeline.agents.software_architect.get_openai_client"), patch(
+            "pipeline.agents.software_architect.KnowledgeBase"
+        ) as kb:
+            SoftwareArchitectAgent()
+            kb.assert_not_called()

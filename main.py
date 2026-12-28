@@ -3,7 +3,7 @@ Research-to-Code Orchestrator — CLI Entry Point.
 Usage:
     python main.py <path-to-paper.pdf>
 Example:
-    python main.py microsoft_build_ai_blueprint.pdf
+    python main.py path/to/research-paper.pdf
 """
 
 import sys

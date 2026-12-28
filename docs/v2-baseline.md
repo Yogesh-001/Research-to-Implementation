@@ -1,5 +1,8 @@
 # V1 baseline and V2 milestone 1
 
+> Historical milestone. See the [README](../README.md) for the current pipeline,
+> independent validation and recovery behavior. The legacy runner has since been removed.
+
 Observed on 26 December 2026 using the developer's Windows Python 3.12 environment, Gemini 3.8 Flash via an OpenAI-compatible endpoint, and PyTorch CPU for the manually reviewed reference test.
 
 | Baseline observation | V2 action |

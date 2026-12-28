@@ -1,125 +1,85 @@
-"""
-Verification script for the Research-to-Code pipeline components.
-"""
+"""Check installed components without requesting model generation."""
 
-import sys
 import os
+import tempfile
+from pathlib import Path
 
-# Fix Windows console encoding
-os.environ["PYTHONIOENCODING"] = "utf-8"
-sys.stdout.reconfigure(encoding='utf-8')
 
-# Ensure we're in the project root
-os.chdir(os.path.dirname(os.path.abspath(__file__)))
-
-failures = 0
-print("=" * 60)
-print("  Pipeline Component Verification")
-print("=" * 60)
-print()
-
-# Test 1: Knowledge Base
-print("[1/5] Testing Knowledge Base (ChromaDB)...")
-try:
+def check_knowledge_base():
     from pipeline.knowledge_base import KnowledgeBase
+
     kb = KnowledgeBase()
-    n = kb.initialize()
-    assert n > 0, "No knowledge patterns"
-    print(f"  [PASS] Initialized with {n} patterns")
-    results = kb.query("state space model SSM Mamba", n_results=3)
+    count = kb.initialize()
+    assert count > 0, "No knowledge patterns"
+    results = kb.query("neural network normalization", n_results=3)
     assert results, "Empty retrieval results"
-    print(f"  [PASS] Query returned {len(results)} results")
-    for r in results:
-        print(f"     [{r['id']}] {r['content'][:60]}...")
-except Exception as e:
-    failures += 1
-    print(f"  [FAIL] {type(e).__name__}: {e}")
+    print(f"  {count} patterns; {len(results)} retrieved")
 
-print()
 
-# Test 2: PDF Ingestion
-print("[2/5] Testing PDF Ingestion...")
-try:
+def check_pdf():
+    import pymupdf
     from pipeline.pdf_ingestion import PDFIngestion
-    test_pdf = "microsoft_build_ai_blueprint.pdf"
-    if os.path.exists(test_pdf):
-        with PDFIngestion(test_pdf) as pdf:
-            text = pdf.extract_text()
-            images = pdf.extract_page_images(max_pages=2)
-            assert text.strip() and images, "Empty PDF extraction"
-            print(f"  [PASS] Extracted {len(text)} chars, {len(images)} page images")
-            print(f"         Pages: {pdf.page_count}")
-    else:
-        print(f"  [SKIP] No test PDF found ({test_pdf})")
-except Exception as e:
-    failures += 1
-    print(f"  [FAIL] {type(e).__name__}: {e}")
 
-print()
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "smoke.pdf"
+        with pymupdf.open() as doc:
+            for number in (1, 2):
+                page = doc.new_page()
+                page.insert_text((40, 40), f"Component test page {number}")
+            doc.save(path)
+        with PDFIngestion(path) as pdf:
+            payload = pdf.get_ingestion_payload(image_pages=[2])
+            assert payload["page_count"] == 2
+            assert "Component test page 1" in payload["pages"][0]
+            assert payload["image_pages"] == [2] and len(payload["page_images"]) == 1
+    print("  Extracted two pages and rendered the selected page")
 
-# Test 3: Code Sandbox
-print("[3/5] Testing trusted subprocess runner (not a sandbox)...")
-try:
-    from pipeline.sandbox import CodeSandbox
-    sb = CodeSandbox(allow_trusted_code=True)
 
-    # Success test
-    r = sb.execute("print('Hello from sandbox!')")
-    assert r.is_success() and "Hello from sandbox!" in r.stdout
-    print(f"  [PASS] Success test: {r.summary()} - stdout: {r.stdout.strip()}")
+def check_config():
+    from config import MODEL_PROVIDER, get_model_name, get_openai_client
 
-    # Error test
-    r = sb.execute("x = 1 / 0")
-    assert not r.is_success() and "ZeroDivisionError" in r.stderr
-    print(f"  [PASS] Error test:   exit_code={r.exit_code}, caught error correctly")
-except Exception as e:
-    failures += 1
-    print(f"  [FAIL] {type(e).__name__}: {e}")
-
-print()
-
-# Test 4: Config & Client
-print("[4/5] Testing Config...")
-try:
-    from config import get_model_name, MODEL_PROVIDER, PROJECT_ROOT, OUTPUT_DIR
-    print(f"  [PASS] Provider: {MODEL_PROVIDER}")
-    print(f"  [PASS] Model: {get_model_name()}")
-    print(f"  [PASS] Project root: {PROJECT_ROOT}")
-    print(f"  [PASS] Output dir: {OUTPUT_DIR}")
-
-    api_key = os.getenv("OPENAI_API_KEY") or os.getenv("AZURE_OPENAI_API_KEY")
-    if api_key:
-        from config import get_openai_client
+    print(f"  Provider: {MODEL_PROVIDER}; model: {get_model_name()}")
+    key_name = "AZURE_OPENAI_API_KEY" if MODEL_PROVIDER == "azure" else "OPENAI_API_KEY"
+    key = os.getenv(key_name)
+    if key and key not in ("your_openai_api_key_here", "your_azure_api_key_here"):
         client = get_openai_client()
-        print(f"  [PASS] Client created: {type(client).__name__}")
+        print(f"  Client created: {type(client).__name__}")
+        client.close()
     else:
-        print(f"  [SKIP] Client test (no API key in env)")
-except Exception as e:
-    failures += 1
-    print(f"  [FAIL] {type(e).__name__}: {e}")
+        print("  Client creation skipped: no API key configured")
 
-print()
 
-# Test 5: Agent imports
-print("[5/5] Testing Agent Imports...")
-try:
+def check_pipeline():
     from pipeline.agents import (
-        ResearchAnalystAgent,
-        SpecificationReviewerAgent,
-        SoftwareArchitectAgent,
-        CodeEngineerAgent,
-        ValidationCriticAgent,
+        ResearchAnalystAgent, SpecificationReviewerAgent, SoftwareArchitectAgent,
+        CodeEngineerAgent, ValidationCriticAgent,
     )
-    print(f"  [PASS] All 5 agents imported successfully")
-    from pipeline.orchestrator import ResearchToCodeOrchestrator, PipelineState
-    print(f"  [PASS] Orchestrator imported successfully")
-except Exception as e:
-    failures += 1
-    print(f"  [FAIL] {type(e).__name__}: {e}")
+    from pipeline.orchestrator import ResearchToCodeOrchestrator
 
-print()
-print("=" * 60)
-print("  Verification complete!")
-print("=" * 60)
-print(f"Failures: {failures}")
-sys.exit(1 if failures else 0)
+    result = ValidationCriticAgent().validate_code("class Example:\n    pass")
+    assert result["status"] == "generated_unverified" and not result["success"]
+    print("  Pipeline imports and static validation passed")
+
+
+def main():
+    checks = [
+        ("Knowledge base", check_knowledge_base),
+        ("PDF ingestion", check_pdf),
+        ("Configuration", check_config),
+        ("Pipeline imports and static validation", check_pipeline),
+    ]
+    failures = 0
+    for number, (name, check) in enumerate(checks, 1):
+        print(f"[{number}/{len(checks)}] {name}")
+        try:
+            check()
+            print("  [PASS]")
+        except Exception as exc:
+            failures += 1
+            print(f"  [FAIL] {type(exc).__name__}")
+    print(f"Failures: {failures}")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -30,7 +30,7 @@ def get_openai_client():
         endpoint = os.getenv("AZURE_OPENAI_ENDPOINT")
         api_version = os.getenv("AZURE_OPENAI_API_VERSION", "2024-05-01-preview")
         
-        if not api_key or not endpoint:
+        if not api_key or api_key == "your_azure_api_key_here" or not endpoint:
             raise ValueError("AZURE_OPENAI_API_KEY and AZURE_OPENAI_ENDPOINT must be set when MODEL_PROVIDER is 'azure'.")
             
         return AzureOpenAI(
@@ -41,9 +41,8 @@ def get_openai_client():
         )
     else:
         api_key = os.getenv("OPENAI_API_KEY")
-        # Fallback to dummy key if not set so the client can at least instantiate during dry runs/testing
-        if not api_key:
-            api_key = "dummy-key-for-testing"
+        if not api_key or api_key == "your_openai_api_key_here":
+            raise ValueError("Set OPENAI_API_KEY in your environment or .env before generating code.")
         return OpenAI(api_key=api_key, **options)
 
 def get_model_name():
