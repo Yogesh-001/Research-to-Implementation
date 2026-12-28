@@ -1,0 +1,58 @@
+{
+  "case": "senet-v2",
+  "source": "Developer-reported local PowerShell output; integrity checked when packaged, not independently authenticated",
+  "paper": {
+    "title": "Squeeze-and-Excitation Networks",
+    "url": "https://arxiv.org/abs/1709.01507v1",
+    "version": "arXiv v1",
+    "pdf_sha256": "60e7a8e033ca861eb88d84e71cad1951904bd355e5dec6fa596f6f2ad0087683"
+  },
+  "benchmark": {
+    "path": "benchmarks/validate_se.py",
+    "predeclared_commit": "298c01736396e0d4974a271e4e9dec7842e6c0fb",
+    "scope": "Standalone SE recalibration module, equations (2)-(4); explicit zero biases for reference comparison"
+  },
+  "generation": {
+    "model": "gemini-3.6-flash",
+    "source_review_model": "gemini-3.6-flash",
+    "status": "generated_unverified",
+    "specification_review": "model_review_accepted",
+    "grounded_fact_count": 6,
+    "paper_pages": 11,
+    "source_segments": 116,
+    "rendered_pdf_pages": [3],
+    "runtime_executed": false,
+    "mathematically_verified": false
+  },
+  "environment": {
+    "torch_version": "2.16.0+cpu",
+    "execution": "manual_trusted_local_not_isolated"
+  },
+  "candidate": {
+    "candidate_sha256": "70d4d1e577567c78d6035b8bee435d3c91d4ab5b3e2fc9d5ec77a3b2ea50a259",
+    "profile": "se-core",
+    "passed": 7,
+    "total": 7,
+    "repair_required": false
+  },
+  "adapter": {
+    "class_name": "SEBlock",
+    "channels_arg": "channels",
+    "ratio_arg": "reduction",
+    "w1": "fc.0",
+    "w2": "fc.2"
+  },
+  "checks": [
+    {"name": "se_bottleneck_dimensions", "initial": true, "detail": {"channel_ratio_pairs": [[4, 2], [8, 4], [16, 16]]}},
+    {"name": "se_zero_weights_half_gate", "initial": true, "detail": {"max_absolute_error": 0.0}},
+    {"name": "se_scalar_reference_multiple_shapes", "initial": true, "detail": {"max_absolute_error": 0.0}},
+    {"name": "se_batch_independence", "initial": true, "detail": {"max_absolute_error": 0.0}},
+    {"name": "se_spatial_permutation_equivariance", "initial": true, "detail": {"max_absolute_error": 0.0}},
+    {"name": "se_cross_channel_coupling", "initial": true, "detail": {"expected_gate_change": 0.22151554819242847, "max_absolute_error": 0.0}},
+    {"name": "se_input_and_weight_gradients", "initial": true, "detail": "Input finite differences agree; both weight matrices receive finite nonzero gradients"}
+  ],
+  "prior_attempts": [
+    "Gemini Helium extracted 18 locally grounded facts; review request stopped with HTTP 503 on the original run and resume.",
+    "Gemini 3.1 Flash-Lite failed the architecture fact-ID contract on both permitted extractions; no code was generated."
+  ]
+}

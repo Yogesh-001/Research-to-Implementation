@@ -1,3 +1,4 @@
 # Prevent line-ending conversion for hash-checked experiment artifacts.
 examples/rmsnorm-repair/** -text
 examples/rope-repair/** -text
+examples/senet/** -text

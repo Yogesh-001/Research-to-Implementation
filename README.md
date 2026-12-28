@@ -22,7 +22,15 @@ reviewed and replayed with explicit approval, without another model request.
 [RoPE case study and commands](docs/v2-rope-benchmark.md) |
 [RoPE result summary](docs/evidence/rope-v2-repair.json)
 
-Both experiments used manually reviewed candidates and independent targeted
+The third evaluation used the Squeeze-and-Excitation (SE) block. Its benchmark
+was defined before generation. The successful Gemini 3.6 Flash candidate passed
+7/7 CPU checks without repair or paper-specific changes to the core pipeline.
+Earlier API and source-grounding failures are documented in the case study.
+
+[SE case study and commands](docs/v2-senet-benchmark.md) |
+[SE result summary](docs/evidence/senet-v2.json)
+
+All three experiments used manually reviewed candidates and independent targeted
 benchmarks. They are not full paper reproductions or proof of correctness on
 arbitrary papers.
 
@@ -130,6 +138,18 @@ The package checks the saved repair provenance, source digest, candidate
 hashes, diff and benchmark verdicts without calling the provider or executing
 candidate code.
 
+## Replay the SE case (reviewed code only)
+
+To package the original candidate and validation report from the recorded run:
+
+```powershell
+python -m benchmarks.package_se_case output/RUN_ID --paper output/senet-v1.pdf
+```
+
+The package checks the source and candidate digests, generation metadata and
+all seven recorded numerical results before creating `examples/senet`.
+See the [case study](docs/v2-senet-benchmark.md) for scope and replay instructions.
+
 ## Manual evidence-driven repair
 
 With a saved failed targeted validation report, run `python -m pipeline.repair_candidate output/RUN_ID --validation-report output/RUN_ID/targeted-validation.json`. It checks the original digest and saved test verdicts, makes one logical model request (subject to the bounded transport retry policy) for bounded exact edits, and saves a new unverified candidate with a diff and assumptions. A previously rejected proposal can be reviewed and replayed offline with explicit approval for a named private helper's optional parameter extension; see [RoPE validation notes](docs/v2-rope-benchmark.md). The repaired candidate is never executed by the repair command; review it before manual retesting.
@@ -137,5 +157,6 @@ With a saved failed targeted validation report, run `python -m pipeline.repair_c
 ## V2 development
 
 See [baseline findings and remaining work](docs/v2-baseline.md). See [milestone 2 source review](docs/v2-source-review.md) and [source-anchor follow-up](docs/v2-source-anchors.md). See [review recovery](docs/v2-review-recovery.md) for the recovery behavior. The second evaluation targets [RoPE](docs/v2-rope-benchmark.md). Automatic candidate execution still requires a genuinely isolated runtime.
+
 
 
