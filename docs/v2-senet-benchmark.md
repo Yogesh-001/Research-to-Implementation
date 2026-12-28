@@ -51,3 +51,39 @@ python -m benchmarks.package_se_case output/RUN_ID --paper output/senet-v1.pdf
 Review the resulting `examples/senet` directory before publishing. It contains
 only the candidate, test report, selected generation metadata, manifest and
 replay instructions.
+
+## Streamlit follow-up (28 December 2026)
+
+A new local generation using Gemini 3.6 Flash and page 3 as visual evidence
+completed through the Streamlit interface after one specification revision.
+The model-based review accepted eight grounded facts. Its SEBlock used two
+bias-free 1×1 convolutions on pooled features, rather than the linear layers
+in the original case. The same predeclared benchmark supports both
+representations without changes to the checks or numerical tolerances.
+
+| Candidate | Excitation layers | Targeted CPU checks |
+| --- | --- | ---: |
+| Original CLI candidate | Linear | 7/7 |
+| Streamlit candidate | 1×1 Conv2d | 7/7 |
+
+A second execution of the Streamlit benchmark produced the same seven passing
+verdicts and candidate SHA-256 digest. This is repeat testing of one candidate,
+not a third independently generated SE implementation. All reported forward
+comparison errors were zero on these fixtures. The candidate uses integer
+division for the bottleneck, so channel counts smaller than the reduction
+ratio are not covered by these results.
+
+The [follow-up summary](evidence/senet-streamlit-v2.json) records the developer's
+local console output and the candidate hash. The exact Streamlit candidate
+file and its raw run artifacts are local and have not been packaged or
+independently authenticated. The original published evidence remains unchanged.
+
+To replay the follow-up against the original reviewed local candidate:
+
+```powershell
+python -m benchmarks.validate_se output/407831d2f6864d8d8a7463c35d48b36f/implementation.py.txt --class-name SEBlock --channels-arg channels --ratio-arg reduction_ratio --w1 excitation.0 --w2 excitation.2 --trust-reviewed-candidate --report output/407831d2f6864d8d8a7463c35d48b36f/se-validation-replay.json
+```
+
+As in the first case, the generator does not execute the code. Independent
+checks are run manually on a reviewed local candidate, not in an isolated
+runtime. Neither result verifies the full SE-ResNet model or its training.

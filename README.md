@@ -47,8 +47,15 @@ its targeted checks without repair. These are recorded local experiments
 with manually reviewed candidates, not full model or training reproductions.
 They do not establish correctness on arbitrary papers.
 
+A separate generation through the local Streamlit interface produced a
+1×1 convolution-based SE block rather than the earlier linear-layer version.
+Both passed the same seven predefined checks; the second candidate also passed
+a repeat run with the same SHA-256 hash. See the [follow-up result](docs/evidence/senet-streamlit-v2.json).
+The follow-up is developer-reported; the original case bundles contain the
+hash-checked candidate artifacts.
+
 The case studies contain the numerical checks, reproduction commands, failure
-analysis and limitations; the example bundles include hash-checked results.
+analysis and limitations.
 
 ## Setup
 
