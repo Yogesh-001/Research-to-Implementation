@@ -1,0 +1,31 @@
+{
+  "case": "senet-v2",
+  "paper": {
+    "title": "Squeeze-and-Excitation Networks",
+    "url": "https://arxiv.org/abs/1709.01507v1",
+    "version": "arXiv v1",
+    "pdf_sha256": "60e7a8e033ca861eb88d84e71cad1951904bd355e5dec6fa596f6f2ad0087683"
+  },
+  "benchmark": {
+    "path": "benchmarks/validate_se.py",
+    "predeclared_commit": "298c01736396e0d4974a271e4e9dec7842e6c0fb",
+    "scope": "Standalone SE recalibration module, equations (2)-(4); explicit zero biases for reference comparison"
+  },
+  "environment": {
+    "torch_version": "2.16.0+cpu",
+    "execution": "manual_trusted_local_not_isolated"
+  },
+  "candidate": {
+    "candidate_sha256": "70d4d1e577567c78d6035b8bee435d3c91d4ab5b3e2fc9d5ec77a3b2ea50a259",
+    "profile": "se-core",
+    "passed": 7,
+    "total": 7,
+    "repair_required": false
+  },
+  "files_sha256": {
+    "implementation.py.txt": "70d4d1e577567c78d6035b8bee435d3c91d4ab5b3e2fc9d5ec77a3b2ea50a259",
+    "se-validation.json": "dbee789a4c6333dddeea4159efcf650092ed40ef2e6653bd6c74f12b07d717df",
+    "run-summary.json": "c62b72631dca6efde8674d1717ebddcfa2dfd03a864f356e9e2974160faa8dfa"
+  },
+  "scope": "Local integrity-checked evidence, not independent authentication or full paper reproduction."
+}

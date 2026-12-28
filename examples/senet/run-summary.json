@@ -1,0 +1,15 @@
+{
+  "model": "gemini-3.6-flash",
+  "source_review_model": "gemini-3.6-flash",
+  "status": "generated_unverified",
+  "specification_review": "model_review_accepted",
+  "grounded_fact_count": 6,
+  "paper_pages": 11,
+  "source_segments": 116,
+  "rendered_pdf_pages": [
+    3
+  ],
+  "runtime_executed": false,
+  "mathematically_verified": false,
+  "source_sha256": "60e7a8e033ca861eb88d84e71cad1951904bd355e5dec6fa596f6f2ad0087683"
+}

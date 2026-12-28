@@ -1,0 +1,209 @@
+import torch
+import torch.nn as nn
+
+
+class SEBlock(nn.Module):
+    """
+    Squeeze-and-Excitation (SE) Block.
+    
+    Recalibrates channel-wise feature responses by explicitly modeling 
+    inter-channel dependencies.
+
+    Mathematical Operations:
+    1. Squeeze: z_c = F_sq(u_c) = (1 / (H * W)) * sum_{i=1}^H sum_{j=1}^W u_c(i, j)
+    2. Excitation: s = F_ex(z, W) = sigmoid(W_2 * relu(W_1 * z))
+    3. Scale: x_tilde_c = F_scale(u_c, s_c) = s_c * u_c
+    """
+
+    def __init__(self, channels: int, reduction: int = 16):
+        """
+        Initializes the SEBlock.
+
+        Args:
+            channels (int): Number of input channels C.
+            reduction (int): Channel reduction ratio r (default: 16).
+        """
+        super(SEBlock, self).__init__()
+        self.channels = channels
+        self.reduction = reduction
+
+        # Squeeze phase: Global Average Pooling to aggregate spatial dimensions (H, W) -> (1, 1)
+        self.avg_pool = nn.AdaptiveAvgPool2d(1)
+
+        # Excitation phase: Bottleneck FC layers with ReLU and Sigmoid activation
+        reduced_channels = channels // reduction
+        self.fc = nn.Sequential(
+            nn.Linear(channels, reduced_channels, bias=True),
+            nn.ReLU(inplace=True),
+            nn.Linear(reduced_channels, channels, bias=True),
+            nn.Sigmoid()
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Forward pass for SEBlock.
+
+        Args:
+            x (torch.Tensor): Input feature map U of shape (B, C, H, W).
+
+        Returns:
+            torch.Tensor: Channel-recalibrated feature map x_tilde of shape (B, C, H, W).
+        """
+        b, c, h, w = x.size()
+
+        # 1. Squeeze: Global spatial information aggregation
+        # Input shape:  (B, C, H, W)
+        # Output shape: (B, C, 1, 1)
+        squeeze = self.avg_pool(x)
+
+        # 2. Reshape for Fully-Connected Bottleneck
+        # Output shape: (B, C)
+        squeezed_flat = squeeze.view(b, c)
+
+        # 3. Excitation: Compute channel activations s
+        # FC1 Output: (B, C // r)
+        # ReLU Output: (B, C // r)
+        # FC2 Output: (B, C)
+        # Sigmoid Output (s): (B, C)
+        excitation = self.fc(squeezed_flat)
+
+        # 4. Reshape scaling activations back to 4D tensor
+        # Output shape: (B, C, 1, 1)
+        s = excitation.view(b, c, 1, 1)
+
+        # 5. Scale phase: Channel-wise elementwise multiplication
+        # Input x: (B, C, H, W), s: (B, C, 1, 1)
+        # Output x_tilde: (B, C, H, W)
+        x_tilde = x * s
+        return x_tilde
+
+
+class SEResNetBlock(nn.Module):
+    """
+    SE-ResNet Bottleneck Block.
+    
+    Integrates an SEBlock into a 3-layer bottleneck ResNet module. 
+    The Squeeze-and-Excitation transformation is applied to the non-identity 
+    residual branch prior to elementwise addition with the shortcut connection.
+    """
+
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        stride: int = 1,
+        reduction: int = 16,
+        downsample: nn.Module = None
+    ):
+        """
+        Initializes the SEResNetBlock.
+
+        Args:
+            in_channels (int): Number of input feature channels.
+            out_channels (int): Number of output feature channels (bottleneck expansion out_channels).
+            stride (int): Stride size for spatial dimensionality reduction (default: 1).
+            reduction (int): Reduction ratio for the embedded SEBlock (default: 16).
+            downsample (nn.Module, optional): Downsampling layer for the shortcut branch (default: None).
+        """
+        super(SEResNetBlock, self).__init__()
+
+        bottleneck_channels = out_channels // 4
+
+        # 1x1 Conv: Dimensionality reduction
+        self.conv1 = nn.Conv2d(in_channels, bottleneck_channels, kernel_size=1, bias=False)
+        self.bn1 = nn.BatchNorm2d(bottleneck_channels)
+
+        # 3x3 Conv: Spatial convolutions
+        self.conv2 = nn.Conv2d(
+            bottleneck_channels,
+            bottleneck_channels,
+            kernel_size=3,
+            stride=stride,
+            padding=1,
+            bias=False
+        )
+        self.bn2 = nn.BatchNorm2d(bottleneck_channels)
+
+        # 1x1 Conv: Dimensionality restoration
+        self.conv3 = nn.Conv2d(bottleneck_channels, out_channels, kernel_size=1, bias=False)
+        self.bn3 = nn.BatchNorm2d(out_channels)
+
+        self.relu = nn.ReLU(inplace=True)
+
+        # SE Block integrated at the end of the non-identity residual branch
+        self.se = SEBlock(channels=out_channels, reduction=reduction)
+
+        # Identity shortcut connection / downsampling module
+        self.downsample = downsample
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Forward pass for SEResNetBlock.
+
+        Args:
+            x (torch.Tensor): Input tensor of shape (B, in_channels, H, W).
+
+        Returns:
+            torch.Tensor: Output tensor of shape (B, out_channels, H // stride, W // stride).
+        """
+        residual = x
+
+        # Non-identity convolutional transformation branch F_tr(x)
+        # Layer 1: Conv 1x1 -> BN -> ReLU
+        out = self.conv1(x)
+        out = self.bn1(out)
+        out = self.relu(out)
+
+        # Layer 2: Conv 3x3 -> BN -> ReLU
+        out = self.conv2(out)
+        out = self.bn2(out)
+        out = self.relu(out)
+
+        # Layer 3: Conv 1x1 -> BN
+        out = self.conv3(out)
+        out = self.bn3(out)
+
+        # Recalibrate residual branch features using SEBlock
+        out = self.se(out)
+
+        # Downsample identity shortcut if necessary to match dimensions
+        if self.downsample is not None:
+            residual = self.downsample(x)
+
+        # Elementwise addition between SE-recalibrated residual branch and shortcut
+        out += residual
+        out = self.relu(out)
+
+        return out
+
+
+if __name__ == "__main__":
+    # Test harness and verification script
+    x = torch.randn(2, 64, 32, 32)
+    
+    # Instantiate SEBlock
+    se = SEBlock(channels=64, reduction=16)
+    
+    # Define downsample block for SEResNetBlock matching target output channels (256)
+    downsample = nn.Sequential(
+        nn.Conv2d(64, 256, kernel_size=1, stride=1, bias=False),
+        nn.BatchNorm2d(256)
+    )
+    
+    # Instantiate SEResNetBlock
+    se_resnet = SEResNetBlock(
+        in_channels=64,
+        out_channels=256,
+        stride=1,
+        reduction=16,
+        downsample=downsample
+    )
+
+    # Execute forward passes
+    out_se = se(x)
+    out_block = se_resnet(x)
+
+    # Output verification
+    print(f"out_se: {list(out_se.shape)}, out_block: {list(out_block.shape)}")
+    assert out_se.shape == torch.Size([2, 64, 32, 32]), f"Unexpected SEBlock output shape: {out_se.shape}"
+    assert out_block.shape == torch.Size([2, 256, 32, 32]), f"Unexpected SEResNetBlock output shape: {out_block.shape}"
