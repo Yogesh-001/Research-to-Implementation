@@ -5,6 +5,26 @@ source-grounded specifications, retrieval-assisted architecture design and
 LLM-based code generation. The pipeline was originally built for the Microsoft
 Build AI Hackathon.
 
+## Host-native skill (Claude Code, Codex and compatible agents)
+
+The standalone API-backed workflow remains available. For a host that reads
+`SKILL.md` and can run local Python, the host itself performs extraction,
+review, architecture and code generation. No separate model API key is
+required. The skill reuses the source contracts, PDF tools and bounded repair
+checks; retrieval uses a small offline lexical index instead of ChromaDB.
+
+Install `requirements-skill.txt` in a Python environment, then ask the host to
+use [SKILL.md](SKILL.md) to implement a research PDF. See
+[workflow](references/workflow.md) for the checkpoint commands and
+[validation](references/validation.md) for independent benchmark guidance.
+The host needs its own model access. Host-native generation does not execute
+the candidate, and the three archived case studies below are standalone runs.
+
+Build a distribution ZIP (SKILL.md at root):
+```sh
+python scripts/package_skill.py research-to-implementation-skill.zip
+```
+
 ## How it works
 
 1. **PDF ingestion:** extract text from every page and index exact source segments.
