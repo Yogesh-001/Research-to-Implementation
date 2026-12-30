@@ -7,3 +7,7 @@ output/
 .venv/
 venv/
 .pytest_cache/
+
+# Local skill distribution and extracted installation.
+/skill/
+/research-to-implementation-skill*.zip
