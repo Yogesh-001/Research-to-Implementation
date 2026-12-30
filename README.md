@@ -20,7 +20,13 @@ use [SKILL.md](SKILL.md) to implement a research PDF. See
 The host needs its own model access. Host-native generation does not execute
 the candidate, and the three archived case studies below are standalone runs.
 
-Build a distribution ZIP (SKILL.md at root):
+Build a distribution ZIP (SKILL.md at root). Use
+`--require-host-evidence` for a release that must include the collected
+host-native SENet case. The packager verifies example file digests before
+including them. See [host-native evidence collection](docs/host-native-evidence.md)
+for the release workflow.
+
+Build a development package:
 ```sh
 python scripts/package_skill.py research-to-implementation-skill.zip
 ```

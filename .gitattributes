@@ -2,3 +2,4 @@
 examples/rmsnorm-repair/** -text
 examples/rope-repair/** -text
 examples/senet/** -text
+examples/senet-host-native/** -text

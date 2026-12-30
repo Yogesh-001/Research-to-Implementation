@@ -17,11 +17,22 @@ FILES = [
 ]
 
 
-def package(destination):
+def package(destination, *, require_host_evidence=False):
     files = list(FILES)
-    for case in ("rmsnorm-repair", "rope-repair", "senet"):
+    cases = ["rmsnorm-repair", "rope-repair", "senet"]
+    host_case = ROOT / "examples" / "senet-host-native"
+    if host_case.is_dir():
+        cases.append("senet-host-native")
+    elif require_host_evidence:
+        raise ValueError("Host-native evidence has not been collected and published")
+    for case in cases:
         base = ROOT / "examples" / case
         manifest = json.loads((base / "manifest.json").read_text(encoding="utf-8"))
+        if case == "senet-host-native" and (
+            manifest.get("case") != case or
+            set(manifest["files_sha256"]) != {"README.md", "implementation.py.txt", "validation.json"}
+        ):
+            raise ValueError("Unexpected host-native evidence files")
         files.append(f"examples/{case}/manifest.json")
         for name, expected in manifest["files_sha256"].items():
             relative = Path(name)
@@ -43,4 +54,9 @@ def package(destination):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    package(parser.parse_args().destination)
+    parser.add_argument("--require-host-evidence", action="store_true")
+    args = parser.parse_args()
+    try:
+        package(args.destination, require_host_evidence=args.require_host_evidence)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        parser.exit(1, f"Packaging stopped: {exc}\n")
