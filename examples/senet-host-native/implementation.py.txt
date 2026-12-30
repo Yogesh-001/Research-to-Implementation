@@ -1,0 +1,109 @@
+"""SENet v1, sections 3-4 and Table 1. Random initialization, NCHW tensors."""
+from torch import nn
+
+
+class SEBlock(nn.Module):
+    """Recalibrate a transformed feature map U. Require exact C/r (Eq. 3)."""
+
+    def __init__(self, channels, reduction=16):
+        super().__init__()
+        if any(type(v) is not int or v < 1 for v in (channels, reduction)):
+            raise ValueError("channels and reduction must be positive integers")
+        if channels % reduction:
+            raise ValueError("reduction must divide channels")
+        self.channels = channels
+        hidden = channels // reduction
+        # Two matrices alone account for the parameter budget in Eq. 5.
+        self.excitation = nn.Sequential(
+            nn.Linear(channels, hidden, bias=False),
+            nn.ReLU(),
+            nn.Linear(hidden, channels, bias=False),
+            nn.Sigmoid(),
+        )
+
+    def forward(self, x):
+        if x.ndim != 4 or x.size(1) != self.channels or min(x.shape[-2:]) < 1:
+            raise ValueError(f"expected (N, {self.channels}, H, W) with positive H and W")
+        z = x.mean(dim=(2, 3))             # Eq. 2
+        gates = self.excitation(z)         # Eq. 3
+        return x * gates[:, :, None, None]  # Eq. 4
+
+
+class SEInception(nn.Module):
+    """Figure 2. Supply an entire Inception module returning one tensor."""
+
+    def __init__(self, module, channels, reduction=16):
+        super().__init__()
+        self.module = module
+        self.se = SEBlock(channels, reduction)
+
+    def forward(self, x):
+        return self.se(self.module(x))
+
+
+def _conv_bn(cin, cout, kernel, stride=1, groups=1):
+    """Use centered padding and batch normalization throughout the backbone."""
+    return nn.Sequential(
+        nn.Conv2d(cin, cout, kernel, stride=stride, padding=kernel // 2,
+                  groups=groups, bias=False),
+        nn.BatchNorm2d(cout),
+    )
+
+
+class SEBottleneck(nn.Module):
+    """Figure 3 with post-addition ReLU and stride in the middle convolution."""
+
+    def __init__(self, in_channels, width, out_channels, stride=1, groups=1):
+        super().__init__()
+        self.transform = nn.Sequential(
+            _conv_bn(in_channels, width, 1),
+            nn.ReLU(),
+            _conv_bn(width, width, 3, stride, groups),
+            nn.ReLU(),
+            _conv_bn(width, out_channels, 1),
+        )
+        self.se = SEBlock(out_channels)
+        self.shortcut = nn.Identity()
+        if stride != 1 or in_channels != out_channels:
+            self.shortcut = _conv_bn(in_channels, out_channels, 1, stride)
+        self.relu = nn.ReLU()
+
+    def forward(self, x):
+        residual = self.se(self.transform(x))
+        return self.relu(self.shortcut(x) + residual)
+
+
+class SENet(nn.Module):
+    """SE-ResNet-50 by default. Set resnext=True for SE-ResNeXt-50 (32x4d)."""
+
+    def __init__(self, resnext=False, num_classes=1000):
+        super().__init__()
+        self.stem = nn.Sequential(
+            _conv_bn(3, 64, 7, stride=2),
+            nn.ReLU(),
+            nn.MaxPool2d(3, stride=2, padding=1),
+        )
+        groups = 32 if resnext else 1
+        cin = 64
+        stages = []
+        for stage, depth in enumerate((3, 4, 6, 3)):
+            width = (128 if resnext else 64) * 2**stage
+            cout = 256 * 2**stage
+            blocks = []
+            for index in range(depth):
+                stride = 2 if stage > 0 and index == 0 else 1
+                blocks.append(SEBottleneck(cin, width, cout, stride, groups))
+                cin = cout
+            stages.append(nn.Sequential(*blocks))
+        self.stages = nn.Sequential(*stages)
+        self.classifier = nn.Linear(cin, num_classes)
+
+    def forward(self, x):
+        """Return unnormalized class logits for RGB input."""
+        features = self.stages(self.stem(x))
+        return self.classifier(features.mean(dim=(2, 3)))
+
+    def probabilities(self, x):
+        """Apply Table 1 softmax. Call eval() first for inference with frozen BN."""
+        return self(x).softmax(dim=1)
+

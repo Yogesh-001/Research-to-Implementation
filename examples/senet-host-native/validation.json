@@ -1,0 +1,81 @@
+{
+  "candidate": "senet-host.py",
+  "candidate_sha256": "5f045033dd65eec86f0ed00334798115432c55123ff5e9aef6ab8275c8039b3d",
+  "torch_version": "2.11.0+cpu",
+  "execution": "manual_trusted_local_not_isolated",
+  "status": "targeted_checks_passed",
+  "passed": 7,
+  "total": 7,
+  "checks": [
+    {
+      "name": "se_bottleneck_dimensions",
+      "passed": true,
+      "detail": {
+        "channel_ratio_pairs": [
+          [
+            4,
+            2
+          ],
+          [
+            8,
+            4
+          ],
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "name": "se_zero_weights_half_gate",
+      "passed": true,
+      "detail": {
+        "max_absolute_error": 0.0
+      }
+    },
+    {
+      "name": "se_scalar_reference_multiple_shapes",
+      "passed": true,
+      "detail": {
+        "max_absolute_error": 0.0
+      }
+    },
+    {
+      "name": "se_batch_independence",
+      "passed": true,
+      "detail": {
+        "max_absolute_error": 0.0
+      }
+    },
+    {
+      "name": "se_spatial_permutation_equivariance",
+      "passed": true,
+      "detail": {
+        "max_absolute_error": 0.0
+      }
+    },
+    {
+      "name": "se_cross_channel_coupling",
+      "passed": true,
+      "detail": {
+        "expected_gate_change": 0.22151554819242847,
+        "max_absolute_error": 0.0
+      }
+    },
+    {
+      "name": "se_input_and_weight_gradients",
+      "passed": true,
+      "detail": "Input finite differences agree; both weight matrices receive finite nonzero gradients"
+    }
+  ],
+  "profile": "se-core",
+  "adapter": {
+    "class_name": "SEBlock",
+    "channels_arg": "channels",
+    "ratio_arg": "reduction",
+    "w1": "excitation.0",
+    "w2": "excitation.2"
+  },
+  "scope": "Seven predefined SE recalibration checks, arXiv:1709.01507v1 equations 2-4; not full architecture or training validation"
+}

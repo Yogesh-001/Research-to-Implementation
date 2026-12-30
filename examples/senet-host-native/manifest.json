@@ -1,0 +1,47 @@
+{
+  "case": "senet-host-native",
+  "paper": {
+    "title": "Squeeze-and-Excitation Networks",
+    "url": "https://arxiv.org/abs/1709.01507v1",
+    "version": "arXiv v1",
+    "pdf_sha256": "60e7a8e033ca861eb88d84e71cad1951904bd355e5dec6fa596f6f2ad0087683"
+  },
+  "workflow": {
+    "mode": "host_native",
+    "host": "Codex (developer-reported)",
+    "separate_model_api": "not used (developer-reported)",
+    "generation_status": "generated_unverified",
+    "grounded_facts": 10,
+    "supported_facts": 10,
+    "specification_review": "model_review_accepted",
+    "checkpoint_sha256": "a416887b9c56eea1828bd523a03d5b6fc64e94925a8daf995aa2ca6ca4b53993",
+    "runtime_executed_during_generation": false
+  },
+  "benchmark": {
+    "path": "benchmarks/validate_se.py",
+    "profile": "se-core",
+    "scope": "SE block equations 2-4 only",
+    "passed": 7,
+    "total": 7,
+    "adapter": {
+      "class_name": "SEBlock",
+      "channels_arg": "channels",
+      "ratio_arg": "reduction",
+      "w1": "excitation.0",
+      "w2": "excitation.2"
+    },
+    "torch_version": "2.11.0+cpu",
+    "execution": "manual_trusted_local_not_isolated"
+  },
+  "candidate": {
+    "original_filename": "senet-host.py",
+    "archived_filename": "implementation.py.txt",
+    "candidate_sha256": "5f045033dd65eec86f0ed00334798115432c55123ff5e9aef6ab8275c8039b3d"
+  },
+  "files_sha256": {
+    "README.md": "49231560944fc36bff18fe38fb1b1d91e70458815b7dec2fada5650364824447",
+    "implementation.py.txt": "5f045033dd65eec86f0ed00334798115432c55123ff5e9aef6ab8275c8039b3d",
+    "validation.json": "17a33c7310fc3ca98d2042711962cd1d6ca9410fa89f0e6c808de485094072d1"
+  },
+  "scope": "Locally checked evidence; not independently authenticated or full mathematical verification."
+}

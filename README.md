@@ -18,7 +18,11 @@ use [SKILL.md](SKILL.md) to implement a research PDF. See
 [workflow](references/workflow.md) for the checkpoint commands and
 [validation](references/validation.md) for independent benchmark guidance.
 The host needs its own model access. Host-native generation does not execute
-the candidate, and the three archived case studies below are standalone runs.
+the candidate. A separate Codex host-native SENet run was reviewed locally
+and passed the same seven predefined SE-core checks. The
+[host-native evidence](examples/senet-host-native/) includes the original
+candidate, benchmark report and integrity manifest. Claude Code and Cursor
+have not been tested directly.
 
 Build a distribution ZIP (SKILL.md at root). Use
 `--require-host-evidence` for a release that must include the collected
@@ -26,9 +30,9 @@ host-native SENet case. The packager verifies example file digests before
 including them. See [host-native evidence collection](docs/host-native-evidence.md)
 for the release workflow.
 
-Build a development package:
+Build the submission package:
 ```sh
-python scripts/package_skill.py research-to-implementation-skill.zip
+python scripts/package_skill.py research-to-implementation-skill.zip --require-host-evidence
 ```
 
 ## How it works
@@ -58,14 +62,16 @@ rather than silently truncating the paper.
 
 ## Evaluation
 
-Three research papers were processed through the same generation pipeline.
-Independent CPU benchmarks were defined for selected components:
+Three research papers were processed through the standalone generation pipeline.
+SENet was also processed through the host-native skill. Independent CPU
+benchmarks were defined for selected components:
 
 | Component | Initial checks | After repair | Evidence |
 | --- | ---: | ---: | --- |
 | RMSNorm (2019) | 6/9 | 9/9 | [Case study](docs/v2-rmsnorm-validation.md) · [Artifacts](examples/rmsnorm-repair/) |
 | RoPE (2021) | 3/7 | 7/7 | [Case study](docs/v2-rope-benchmark.md) · [Artifacts](examples/rope-repair/) |
 | Squeeze-and-Excitation (2017) | 7/7 | Not required | [Case study](docs/v2-senet-benchmark.md) · [Artifacts](examples/senet/) |
+| Squeeze-and-Excitation (Codex host-native) | 7/7 | Not required | [Artifacts](examples/senet-host-native/) |
 
 The RMSNorm repair addressed nonfinite recurrent outputs and gradients from
 zero hidden states. The RoPE repair preserved float64 precision. SENet passed
